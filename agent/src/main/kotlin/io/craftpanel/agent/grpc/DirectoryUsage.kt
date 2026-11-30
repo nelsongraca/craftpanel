@@ -30,7 +30,12 @@ internal object DirectoryUsage {
      * Individual unreadable entries are skipped.
      */
     fun apparentBytes(root: Path, isCancelled: () -> Boolean = { false }): Long? {
-        if (!Files.isDirectory(root)) return null
+        if (!Files.isDirectory(root)) {
+            // Normal for a server that has never started; also the first clue when the configured
+            // data base path is wrong for this filesystem namespace (host path vs container path).
+            log.debug("Data directory {} is not a directory — skipping", root)
+            return null
+        }
         // Follow a symlinked *root* (an admin may point a server directory at another disk) while
         // still refusing to follow links inside the tree.
         val base = runCatching { root.toRealPath() }

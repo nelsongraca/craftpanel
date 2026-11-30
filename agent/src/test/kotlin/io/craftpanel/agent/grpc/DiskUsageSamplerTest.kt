@@ -42,8 +42,11 @@ class DiskUsageSamplerTest :
             bootstrapToken = "test-token-16chars",
             keyFilePath = "/tmp/craftpanel-test-node.key",
             dockerSocketPath = "unix:///var/run/docker.sock",
-            dataBasePath = base.toString(),
-            hostDataBasePath = base.toString(),
+            dataBasePath = base.resolve("data").toString(),
+            // Deliberately different from dataBasePath: the sampler must walk the container-visible
+            // path. Using the host path here (as ContainerOperator does for bind mounts) would find
+            // nothing inside the agent container — this mismatch is what pins that.
+            hostDataBasePath = base.resolve("host-data").toString(),
             serversByNameRoot = base.resolve("sbn").toString(),
             backupsByServerRoot = base.resolve("bbs").toString(),
             mcRouterImage = "itzg/mc-router:latest",
@@ -76,7 +79,7 @@ class DiskUsageSamplerTest :
         }
 
         fun writeData(serverId: String, bytes: Int, dataDirName: String? = null) {
-            val dir = base.resolve("servers").resolve(dataDirName ?: serverId)
+            val dir = base.resolve("data").resolve("servers").resolve(dataDirName ?: serverId)
             Files.createDirectories(dir)
             Files.write(dir.resolve("world.dat"), ByteArray(bytes))
         }

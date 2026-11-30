@@ -55,7 +55,12 @@ class DiskUsageSampler(
     suspend fun run() {
         while (true) {
             out.connected.first { it }
-            log.info("Disk usage sampling resumed")
+            val settings = settingsStore.current()
+            log.info(
+                "Disk usage sampling resumed (running={}s, stopped={}s)",
+                settings.diskUsageRunningIntervalSeconds,
+                settings.diskUsageStoppedIntervalSeconds
+            )
             while (out.connected.value) {
                 runCatching { tick() }
                     .onFailure { e ->
@@ -99,7 +104,10 @@ class DiskUsageSampler(
         // must not run concurrently with itself.
         lastSampleMillis[next.serverId] = now
 
-        val dir = runCatching { serverDataRoot(config.hostDataBasePath, next.serverId) }
+        // dataBasePath, NOT hostDataBasePath: this walk happens inside the agent container, where the
+        // data is mounted at DATA_PATH (/data). hostDataBasePath is only for paths handed to Docker
+        // or rsync (bind-mount sources), and does not exist in this filesystem namespace.
+        val dir = runCatching { serverDataRoot(config.dataBasePath, next.serverId) }
             .getOrElse { e ->
                 log.debug("No data directory for server {}: {}", next.serverId, e.message)
                 return null
