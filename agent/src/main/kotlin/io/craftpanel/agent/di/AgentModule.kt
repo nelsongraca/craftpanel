@@ -152,6 +152,7 @@ val agentModule = module {
         DiskUsageSampler(
             store = get(),
             config = get(),
+            settingsStore = get(),
             out = get()
         )
     }

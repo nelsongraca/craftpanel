@@ -462,6 +462,8 @@ export const fakeSystemSettings: SystemSettingsResponse = {
         metrics_collection_concurrency: 8,
         agent_reconcile_interval_seconds: 30,
         image_refresh_interval_seconds: 86400,
+        disk_usage_running_interval_seconds: 3600,
+        disk_usage_stopped_interval_seconds: 21600,
     },
     updated_at: "2025-01-01T00:00:00Z",
     updated_by: "user-1",

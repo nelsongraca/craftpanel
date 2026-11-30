@@ -24,7 +24,12 @@ data class RuntimeSettings(
     // update is already local when it is applied at the next restart. 0 disables pre-pulling.
     val imageRefreshIntervalSeconds: Int = 86_400,
     // mc-router image from master's DB. Blank means "no preference" — fall back to MCROUTER_IMAGE.
-    val mcRouterImage: String = ""
+    val mcRouterImage: String = "",
+    // Per-server data directory sizing cadence, split by desired state. 0 disables sampling for
+    // that state. The agent still samples at most one server per minute, so these are per-server
+    // intervals rather than a sweep period.
+    val diskUsageRunningIntervalSeconds: Int = 3600,
+    val diskUsageStoppedIntervalSeconds: Int = 21_600
 ) {
 
     companion object {
@@ -46,6 +51,8 @@ data class RuntimeSettings(
                 proto.jvmMetricsPollIntervalSeconds == 0 &&
                 proto.imageRefreshIntervalSeconds == 0 &&
                 proto.mcRouterImage.isBlank() &&
+                proto.diskUsageRunningIntervalSeconds == 0 &&
+                proto.diskUsageStoppedIntervalSeconds == 0 &&
                 proto.restartBudget.maxAttempts == 0 &&
                 proto.restartBudget.windowSeconds == 0L
             if (allZero) return null
@@ -59,7 +66,9 @@ data class RuntimeSettings(
                 ),
                 jvmMetricsPollIntervalSeconds = proto.jvmMetricsPollIntervalSeconds.coerceAtLeast(1),
                 imageRefreshIntervalSeconds = proto.imageRefreshIntervalSeconds.coerceAtLeast(0),
-                mcRouterImage = proto.mcRouterImage
+                mcRouterImage = proto.mcRouterImage,
+                diskUsageRunningIntervalSeconds = proto.diskUsageRunningIntervalSeconds.coerceAtLeast(0),
+                diskUsageStoppedIntervalSeconds = proto.diskUsageStoppedIntervalSeconds.coerceAtLeast(0)
             )
         }
 

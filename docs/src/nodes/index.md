@@ -86,9 +86,10 @@ the table below mirrors it with extra protocol context.
     the reconcile-sweep interval are install-wide **System Settings** (`metrics_poll_interval_seconds`,
     `metrics_collection_concurrency`, `agent_reconcile_interval_seconds`) that master pushes to every
     agent on connect and live when changed. The crash-restart budget
-    (`restart_max_attempts`/`restart_window_seconds`) and the JVM heap poll interval
-    (`jvm_metrics_poll_interval_seconds`) travel the same way. See
-    [System Settings](../data-model/system-settings.md).
+    (`restart_max_attempts`/`restart_window_seconds`), the JVM heap poll interval
+    (`jvm_metrics_poll_interval_seconds`) and the data-directory sizing intervals
+    (`disk_usage_running_interval_seconds`/`disk_usage_stopped_interval_seconds`) travel the same
+    way. See [System Settings](../data-model/system-settings.md).
 
 ### Private IP discovery
 

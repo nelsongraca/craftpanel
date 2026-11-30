@@ -3,8 +3,8 @@ package io.craftpanel.master.service
 import io.craftpanel.master.TestAgentGateway
 import io.craftpanel.master.TestDatabase
 import io.craftpanel.master.auth.Argon2Hasher
-import io.craftpanel.master.createTestControlServiceImpl
 import io.craftpanel.master.config.DnsConfig
+import io.craftpanel.master.createTestControlServiceImpl
 import io.craftpanel.master.crypto.SecretCipher
 import io.craftpanel.master.database.schema.Nodes
 import io.craftpanel.master.database.schema.SystemSettings
@@ -49,11 +49,7 @@ class AgentRuntimeSettingsTest :
                 ?.get(SystemSettings.value)
         }
 
-        fun systemService(
-            provider: SettingsProvider = settingsProvider(),
-            pushRuntimeSettings: () -> Unit = {},
-            dnsFactory: (DnsConfig) -> DnsProvider? = { null }
-        ) = SystemService(
+        fun systemService(provider: SettingsProvider = settingsProvider(), pushRuntimeSettings: () -> Unit = {}, dnsFactory: (DnsConfig) -> DnsProvider? = { null }) = SystemService(
             settingsRepository = SettingsRepositoryImpl(),
             settingsProvider = provider,
             cipher = cipher,
@@ -75,6 +71,8 @@ class AgentRuntimeSettingsTest :
             settings.metricsPollIntervalSeconds shouldBe 5
             settings.metricsCollectionConcurrency shouldBe 8
             settings.agentReconcileIntervalSeconds shouldBe 30
+            settings.diskUsageRunningIntervalSeconds shouldBe 3600
+            settings.diskUsageStoppedIntervalSeconds shouldBe 21_600
         }
 
         test("cf_api_token is encrypted at rest and reported as set, never in plaintext") {
@@ -204,7 +202,9 @@ class AgentRuntimeSettingsTest :
                     metricsCollectionConcurrency = 4,
                     agentReconcileIntervalSeconds = 0,
                     restartMaxAttempts = 2,
-                    jvmMetricsPollIntervalSeconds = 60
+                    jvmMetricsPollIntervalSeconds = 60,
+                    diskUsageRunningIntervalSeconds = 900,
+                    diskUsageStoppedIntervalSeconds = 0
                 )
             )
             val service = AgentRuntimeSettingsService(provider, NodeRepositoryImpl(), TestAgentGateway())
@@ -215,6 +215,8 @@ class AgentRuntimeSettingsTest :
             snapshot.reconcileIntervalSeconds shouldBe 0
             snapshot.restartBudget.maxAttempts shouldBe 2
             snapshot.jvmMetricsPollIntervalSeconds shouldBe 60
+            snapshot.diskUsageRunningIntervalSeconds shouldBe 900
+            snapshot.diskUsageStoppedIntervalSeconds shouldBe 0
         }
 
         test("pushAll pushes to every node and survives offline nodes") {

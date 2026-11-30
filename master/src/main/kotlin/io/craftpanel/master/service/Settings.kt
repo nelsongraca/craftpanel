@@ -36,7 +36,10 @@ data class Settings(
     @SerialName("metrics_poll_interval_seconds") val metricsPollIntervalSeconds: Int,
     @SerialName("metrics_collection_concurrency") val metricsCollectionConcurrency: Int,
     @SerialName("agent_reconcile_interval_seconds") val agentReconcileIntervalSeconds: Int,
-    @SerialName("image_refresh_interval_seconds") val imageRefreshIntervalSeconds: Int
+    @SerialName("image_refresh_interval_seconds") val imageRefreshIntervalSeconds: Int,
+    // Per-server data directory sizing cadence, split by desired state. 0 disables that state.
+    @SerialName("disk_usage_running_interval_seconds") val diskUsageRunningIntervalSeconds: Int,
+    @SerialName("disk_usage_stopped_interval_seconds") val diskUsageStoppedIntervalSeconds: Int
 ) {
 
     companion object {
@@ -68,7 +71,9 @@ data class Settings(
                 metricsPollIntervalSeconds = map["metrics_poll_interval_seconds"]?.toIntOrNull() ?: 5,
                 metricsCollectionConcurrency = map["metrics_collection_concurrency"]?.toIntOrNull() ?: 8,
                 agentReconcileIntervalSeconds = map["agent_reconcile_interval_seconds"]?.toIntOrNull() ?: 30,
-                imageRefreshIntervalSeconds = map["image_refresh_interval_seconds"]?.toIntOrNull() ?: 86_400
+                imageRefreshIntervalSeconds = map["image_refresh_interval_seconds"]?.toIntOrNull() ?: 86_400,
+                diskUsageRunningIntervalSeconds = map["disk_usage_running_interval_seconds"]?.toIntOrNull() ?: 3600,
+                diskUsageStoppedIntervalSeconds = map["disk_usage_stopped_interval_seconds"]?.toIntOrNull() ?: 21_600
             )
         }
     }

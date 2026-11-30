@@ -58,6 +58,8 @@ const defaultSettings = {
         metrics_collection_concurrency: 8,
         agent_reconcile_interval_seconds: 30,
         image_refresh_interval_seconds: 86400,
+        disk_usage_running_interval_seconds: 3600,
+        disk_usage_stopped_interval_seconds: 21600,
     },
 };
 
@@ -265,6 +267,26 @@ describe("SettingsPage", () => {
                 expect.objectContaining({
                     body: expect.objectContaining({
                         restart_max_attempts: 5,
+                    }),
+                }),
+            );
+        });
+    });
+
+    it("sends a zero disk-usage interval (0 disables sampling, not 'unset')", async () => {
+        vi.mocked(updateSystemSettings).mockResolvedValue({error: undefined} as never);
+        const {container} = await renderWith();
+
+        const runningInput = numberInput(container, 3600);
+        await userEvent.setup().clear(runningInput);
+        await userEvent.setup().type(runningInput, "0");
+        await userEvent.setup().click(screen.getByText("Save Settings"));
+
+        await waitFor(() => {
+            expect(updateSystemSettings).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    body: expect.objectContaining({
+                        disk_usage_running_interval_seconds: 0,
                     }),
                 }),
             );

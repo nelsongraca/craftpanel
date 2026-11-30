@@ -1,9 +1,9 @@
 package io.craftpanel.agent.config
 
-import io.kotest.core.spec.style.FunSpec
-import io.kotest.matchers.shouldBe
 import io.craftpanel.proto.agentRuntimeSettings
 import io.craftpanel.proto.restartBudget
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
 import java.nio.file.Files
 
 class RuntimeSettingsStoreTest :
@@ -17,7 +17,9 @@ class RuntimeSettingsStoreTest :
             budgetWindowSeconds: Long = 0L,
             jvmInterval: Int = 0,
             imageRefresh: Int = 0,
-            routerImage: String = ""
+            routerImage: String = "",
+            diskRunning: Int = 0,
+            diskStopped: Int = 0
         ) = agentRuntimeSettings {
             metricsPollIntervalSeconds = metricsPoll
             metricsCollectionConcurrency = concurrency
@@ -29,6 +31,8 @@ class RuntimeSettingsStoreTest :
             jvmMetricsPollIntervalSeconds = jvmInterval
             imageRefreshIntervalSeconds = imageRefresh
             mcRouterImage = routerImage
+            diskUsageRunningIntervalSeconds = diskRunning
+            diskUsageStoppedIntervalSeconds = diskStopped
         }
 
         test("apply persists to disk and a fresh store loads the snapshot") {
@@ -67,7 +71,16 @@ class RuntimeSettingsStoreTest :
 
         test("reconcile_interval_seconds=0 alone is a valid snapshot (sweep disabled)") {
             val settings = RuntimeSettings.fromProto(
-                proto(metricsPoll = 5, concurrency = 8, budgetMaxAttempts = 5, budgetWindowSeconds = 600, jvmInterval = 30, imageRefresh = 86_400)
+                proto(
+                    metricsPoll = 5,
+                    concurrency = 8,
+                    budgetMaxAttempts = 5,
+                    budgetWindowSeconds = 600,
+                    jvmInterval = 30,
+                    imageRefresh = 86_400,
+                    diskRunning = 3600,
+                    diskStopped = 21_600
+                )
             )
             settings shouldBe RuntimeSettings(
                 metricsPollIntervalSeconds = 5,
@@ -80,14 +93,34 @@ class RuntimeSettingsStoreTest :
 
         test("a populated snapshot converts to runtime settings") {
             val settings = RuntimeSettings.fromProto(
-                proto(metricsPoll = 7, concurrency = 3, reconcile = 15, budgetMaxAttempts = 9, budgetWindowSeconds = 120, jvmInterval = 60, imageRefresh = 86_400)
+                proto(
+                    metricsPoll = 7,
+                    concurrency = 3,
+                    reconcile = 15,
+                    budgetMaxAttempts = 9,
+                    budgetWindowSeconds = 120,
+                    jvmInterval = 60,
+                    imageRefresh = 86_400,
+                    diskRunning = 1800,
+                    diskStopped = 43_200
+                )
             )
             settings shouldBe RuntimeSettings(
                 metricsPollIntervalSeconds = 7,
                 metricsCollectionConcurrency = 3,
                 reconcileIntervalSeconds = 15,
                 restartBudget = RestartBudgetSettings(9, 120),
-                jvmMetricsPollIntervalSeconds = 60
+                jvmMetricsPollIntervalSeconds = 60,
+                diskUsageRunningIntervalSeconds = 1800,
+                diskUsageStoppedIntervalSeconds = 43_200
             )
+        }
+
+        test("disk sampling intervals of 0 are preserved (sampling disabled, not unset)") {
+            val settings = RuntimeSettings.fromProto(
+                proto(metricsPoll = 5, concurrency = 8, budgetMaxAttempts = 5, budgetWindowSeconds = 600, jvmInterval = 30)
+            )
+            settings?.diskUsageRunningIntervalSeconds shouldBe 0
+            settings?.diskUsageStoppedIntervalSeconds shouldBe 0
         }
     })

@@ -119,6 +119,12 @@ message AgentRuntimeSettings {
   // mc-router image to provision. Master DB is authoritative; a blank value means "no snapshot
   // preference" and the agent falls back to MCROUTER_IMAGE / its built-in default.
   string mc_router_image = 7;
+  // Per-server data directory sizing cadence (seconds), split by desired state because a running
+  // world grows constantly while a stopped one only moves on uploads/edits/backups. 0 disables
+  // sampling for that state. Sampling is serialised: the agent measures at most one server per
+  // minute (the stalest one), so these are per-server intervals, not a node-wide sweep period.
+  uint32 disk_usage_running_interval_seconds = 8;
+  uint32 disk_usage_stopped_interval_seconds = 9;
 }
 
 // Pushed on the control stream when an install-wide agent tuning value changes, so connected

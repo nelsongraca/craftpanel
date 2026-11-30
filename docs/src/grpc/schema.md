@@ -28,8 +28,9 @@ One long-lived bidirectional streaming RPC per node, established by the agent on
   when the container restarts, applying the same reset-detection handling as network I/O.
 - Server health and status updates
 - Player count and player list updates
-- Data directory size (per server, apparent bytes) — sampled slowly and serialised: one server per minute, about hourly for running servers and every 6 hours for stopped ones. Emitted as
-  `ServerDiskUsageUpdate` and stored as a latest value on the server row, so a missed message costs freshness, never correctness.
+- Data directory size (per server, apparent bytes) — sampled slowly and serialised: one server per minute, with the per-server cadence configured install-wide
+  (`disk_usage_running_interval_seconds` / `disk_usage_stopped_interval_seconds`; `0` disables that state). Emitted as `ServerDiskUsageUpdate` and stored as a latest value on the server row, so a missed
+  message costs freshness, never correctness.
 - Rsync progress and completion during migration
 - Backup progress and completion
 - Shutdown acknowledgement

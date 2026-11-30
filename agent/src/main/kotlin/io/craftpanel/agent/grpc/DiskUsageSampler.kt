@@ -2,6 +2,7 @@ package io.craftpanel.agent.grpc
 
 import com.google.protobuf.timestamp
 import io.craftpanel.agent.config.AgentConfig
+import io.craftpanel.agent.config.RuntimeSettingsStore
 import io.craftpanel.agent.desired.DesiredStateStore
 import io.craftpanel.agent.grpc.handlers.serverDataRoot
 import io.craftpanel.agent.runtime.OutboundSink
@@ -17,8 +18,8 @@ import org.slf4j.LoggerFactory
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Slow-cadence owner of per-server data directory size.
@@ -26,14 +27,25 @@ import kotlin.time.Duration.Companion.minutes
  * Sizing a directory means walking its metadata once, which is real I/O on the node, so this runs
  * far slower than [MetricsPump] and is deliberately serialised: every [TICK] it measures at most
  * **one** server — the one whose last sample is oldest — so a node with many servers spreads the
- * work instead of bursting. Running servers matter more (their world grows), so they are re-measured
- * hourly; stopped servers' data only changes through uploads or backups, so they get six hours.
+ * work instead of bursting.
+ *
+ * The per-server cadence is install-wide and pushed live by master
+ * ([io.craftpanel.agent.config.RuntimeSettings.diskUsageRunningIntervalSeconds] /
+ * `…StoppedIntervalSeconds`), because a running world grows constantly while a stopped server's
+ * data only moves through uploads, edits and backups. `0` disables sampling for that state. Values
+ * are read on every tick, so a settings change applies without a reconnect or restart.
  *
  * Gated on connectivity like the metrics pump: a sample taken while the control stream is down could
  * only be dropped, and the walk cost is not worth paying for that. The value master has is therefore
  * always a little stale — `recorded_at` travels with it so the UI can say how stale.
  */
-class DiskUsageSampler(private val store: DesiredStateStore, private val config: AgentConfig, private val out: OutboundSink, private val clock: () -> Long = System::currentTimeMillis) {
+class DiskUsageSampler(
+    private val store: DesiredStateStore,
+    private val config: AgentConfig,
+    private val settingsStore: RuntimeSettingsStore,
+    private val out: OutboundSink,
+    private val clock: () -> Long = System::currentTimeMillis
+) {
 
     private val log = LoggerFactory.getLogger(DiskUsageSampler::class.java)
 
@@ -62,6 +74,7 @@ class DiskUsageSampler(private val store: DesiredStateStore, private val config:
      */
     internal suspend fun tick(): String? {
         val now = clock()
+        val settings = settingsStore.current()
         val candidates = store.all()
             .filter { it.desired != ServerDesiredState.Desired.DESIRED_UNSPECIFIED }
         // Drop bookkeeping for servers master no longer assigns to this node.
@@ -71,7 +84,14 @@ class DiskUsageSampler(private val store: DesiredStateStore, private val config:
             .forEach { lastSampleMillis.remove(it) }
 
         val next = candidates
-            .filter { isDue(it.serverId, it.desired, now) }
+            .filter { state ->
+                val interval = intervalFor(
+                    state.desired,
+                    settings.diskUsageRunningIntervalSeconds,
+                    settings.diskUsageStoppedIntervalSeconds
+                )
+                isDue(state.serverId, interval, now)
+            }
             .minByOrNull { lastSampleMillis[it.serverId] ?: 0L }
             ?: return null
 
@@ -106,26 +126,24 @@ class DiskUsageSampler(private val store: DesiredStateStore, private val config:
         return next.serverId
     }
 
-    private fun isDue(serverId: String, desired: ServerDesiredState.Desired, now: Long): Boolean {
-        val interval = intervalFor(desired)
+    /** [interval] of zero disables sampling for that desired state. */
+    private fun isDue(serverId: String, interval: Duration, now: Long): Boolean {
+        if (interval <= Duration.ZERO) return false
         val last = lastSampleMillis[serverId] ?: return true
         return now - last >= interval.inWholeMilliseconds
     }
 
-    private fun intervalFor(desired: ServerDesiredState.Desired): Duration = when (desired) {
-        ServerDesiredState.Desired.RUNNING -> RUNNING_INTERVAL
-        else -> STOPPED_INTERVAL
+    private fun intervalFor(desired: ServerDesiredState.Desired, runningSeconds: Int, stoppedSeconds: Int): Duration {
+        val seconds = when (desired) {
+            ServerDesiredState.Desired.RUNNING -> runningSeconds
+            else -> stoppedSeconds
+        }
+        return seconds.coerceAtLeast(0).seconds
     }
 
     companion object {
 
         /** One opportunity per minute; each opportunity samples at most one server. */
         val TICK: Duration = 1.minutes
-
-        /** A running world changes constantly. */
-        val RUNNING_INTERVAL: Duration = 1.hours
-
-        /** A stopped server's data only moves through uploads, edits, and backups. */
-        val STOPPED_INTERVAL: Duration = 6.hours
     }
 }

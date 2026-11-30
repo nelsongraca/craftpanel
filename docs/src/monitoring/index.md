@@ -43,6 +43,14 @@ The agent reports heap used, heap max (the effective `-Xmx`), and non-heap (meta
 
 JVM sampling runs on its own, slower interval (`jvm_metrics_poll_interval_seconds`, a global system setting pushed to agents live, default 30 s) than the container poll, because it costs an extra `docker exec` and can briefly safepoint the JVM. It can be turned off per server with the **JVM Metrics** toggle on the server's General tab. Interval changes apply on the next tick without a restart or recreate; the per-server toggle rides the desired-state envelope.
 
+Data-directory sizing is slower still and is split by desired state:
+`disk_usage_running_interval_seconds` (default 3600) and `disk_usage_stopped_interval_seconds`
+(default 21600), both global settings pushed to agents live, with `0` disabling that state. The
+agent walks at most one server per minute — the one sampled longest ago — so a node with many
+servers spreads the I/O instead of bursting, and the reported value can be up to one interval
+stale (the server's `disk_used_at` says how old it is). The figure is the data directory's
+apparent size (`du -sb` semantics), not allocated size.
+
 !!! note
 JMX is **not** used. Enabling it would require exposing and reaching a JMX port inside the (network-isolated) game container. `jattach` avoids that entirely. A non-HotSpot runtime or an image without `jattach` simply reports no JVM metrics.
 

@@ -1,6 +1,8 @@
 package io.craftpanel.agent.grpc
 
 import io.craftpanel.agent.config.AgentConfig
+import io.craftpanel.agent.config.RuntimeSettings
+import io.craftpanel.agent.config.RuntimeSettingsStore
 import io.craftpanel.agent.desired.DesiredStateStore
 import io.craftpanel.agent.grpc.handlers.ServerDataDirs
 import io.craftpanel.agent.runtime.OutboundSink
@@ -25,6 +27,7 @@ class DiskUsageSamplerTest :
 
         lateinit var base: Path
         lateinit var store: DesiredStateStore
+        lateinit var settingsStore: RuntimeSettingsStore
         var channel = Channel<AgentMessage>(Channel.UNLIMITED)
         val sink = OutboundSink()
         var now = 0L
@@ -55,7 +58,16 @@ class DiskUsageSamplerTest :
             privateIpOverride = ""
         )
 
-        fun sampler() = DiskUsageSampler(store, config(), sink, clock = { now })
+        fun sampler() = DiskUsageSampler(store, config(), settingsStore, sink, clock = { now })
+
+        fun intervals(runningSeconds: Int, stoppedSeconds: Int) {
+            settingsStore.apply(
+                RuntimeSettings(
+                    diskUsageRunningIntervalSeconds = runningSeconds,
+                    diskUsageStoppedIntervalSeconds = stoppedSeconds
+                )
+            )
+        }
 
         fun drain(): List<AgentMessage> = generateSequence { channel.tryReceive().getOrNull() }.toList()
 
@@ -72,6 +84,7 @@ class DiskUsageSamplerTest :
         beforeEach {
             base = Files.createTempDirectory("disk-usage")
             store = DesiredStateStore()
+            settingsStore = RuntimeSettingsStore(base.resolve("runtime-settings.json").toFile())
             channel = Channel(Channel.UNLIMITED)
             sink.attach(AgentOutbound(channel, "node-1"))
             now = 0L
@@ -193,6 +206,74 @@ class DiskUsageSamplerTest :
 
                 sampler().tick() shouldBe null
                 drain() shouldBe emptyList()
+            }
+        }
+
+        test("honours a configured running interval instead of the default hour") {
+            runTest {
+                intervals(runningSeconds = 300, stoppedSeconds = 21_600)
+                assign("srv-1", ServerDesiredState.Desired.RUNNING)
+                writeData("srv-1", 10)
+
+                val sampler = sampler()
+                sampler.tick() shouldBe "srv-1"
+
+                now += 4.minutes.inWholeMilliseconds
+                sampler.tick() shouldBe null
+
+                now += 1.minutes.inWholeMilliseconds
+                sampler.tick() shouldBe "srv-1"
+            }
+        }
+
+        test("honours a configured stopped interval") {
+            runTest {
+                intervals(runningSeconds = 3600, stoppedSeconds = 60)
+                assign("srv-1", ServerDesiredState.Desired.STOPPED)
+                writeData("srv-1", 10)
+
+                val sampler = sampler()
+                sampler.tick() shouldBe "srv-1"
+
+                now += 59_000
+                sampler.tick() shouldBe null
+
+                now += 1_000
+                sampler.tick() shouldBe "srv-1"
+            }
+        }
+
+        test("a zero interval disables sampling for that state only") {
+            runTest {
+                intervals(runningSeconds = 0, stoppedSeconds = 60)
+                assign("srv-running", ServerDesiredState.Desired.RUNNING)
+                assign("srv-stopped", ServerDesiredState.Desired.STOPPED)
+                writeData("srv-running", 10)
+                writeData("srv-stopped", 20)
+
+                val sampler = sampler()
+                sampler.tick() shouldBe "srv-stopped"
+
+                now += 10.hours.inWholeMilliseconds
+                sampler.tick() shouldBe "srv-stopped"
+                drain().map { it.diskUsage.serverId } shouldBe listOf("srv-stopped", "srv-stopped")
+            }
+        }
+
+        test("picks up an interval change without recreating the sampler") {
+            runTest {
+                intervals(runningSeconds = 3600, stoppedSeconds = 21_600)
+                assign("srv-1", ServerDesiredState.Desired.RUNNING)
+                writeData("srv-1", 10)
+
+                val sampler = sampler()
+                sampler.tick() shouldBe "srv-1"
+
+                now += 2.minutes.inWholeMilliseconds
+                sampler.tick() shouldBe null
+
+                intervals(runningSeconds = 60, stoppedSeconds = 21_600)
+                sampler.tick() shouldBe "srv-1"
             }
         }
     })

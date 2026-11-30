@@ -35,6 +35,8 @@ type FormState = {
     metrics_collection_concurrency: string;
     agent_reconcile_interval_seconds: string;
     image_refresh_interval_seconds: string;
+    disk_usage_running_interval_seconds: string;
+    disk_usage_stopped_interval_seconds: string;
 };
 
 function toForm(s: Settings): FormState {
@@ -62,6 +64,8 @@ function toForm(s: Settings): FormState {
         metrics_collection_concurrency: String(s.metrics_collection_concurrency),
         agent_reconcile_interval_seconds: String(s.agent_reconcile_interval_seconds),
         image_refresh_interval_seconds: String(s.image_refresh_interval_seconds),
+        disk_usage_running_interval_seconds: String(s.disk_usage_running_interval_seconds),
+        disk_usage_stopped_interval_seconds: String(s.disk_usage_stopped_interval_seconds),
     };
 }
 
@@ -152,6 +156,9 @@ export default function SettingsPage() {
             metrics_collection_concurrency: parseInt(form.metrics_collection_concurrency, 10) || undefined,
             agent_reconcile_interval_seconds: parseInt(form.agent_reconcile_interval_seconds, 10) || undefined,
             image_refresh_interval_seconds: parseInt(form.image_refresh_interval_seconds, 10),
+            // 0 is a meaningful value (sampling disabled), so no `|| undefined` fallback here.
+            disk_usage_running_interval_seconds: parseInt(form.disk_usage_running_interval_seconds, 10),
+            disk_usage_stopped_interval_seconds: parseInt(form.disk_usage_stopped_interval_seconds, 10),
         };
 
         // Write-only: only send a token when the operator typed one (blank = keep the stored one).
@@ -526,6 +533,48 @@ export default function SettingsPage() {
                                     when applied at the next restart. Set to 0 to disable pre-pulling. Note:
                                     <code> docker system prune -a</code> can discard pre-pulled images no container
                                     uses.
+                                </p>
+                            </Field>
+                        </section>
+
+                        {/* ── Disk Usage ──────────────────────────────────────── */}
+                        <section className="space-y-5 rounded-md border border-border bg-surface p-5">
+                            <h2 className="border-b border-border pb-3 font-heading text-xs font-bold tracking-widest text-text-muted uppercase">
+                                Disk Usage
+                            </h2>
+                            <p className="-mt-2 text-xs text-text-muted">
+                                Install-wide sizing of each server&apos;s data directory, pushed to every connected node
+                                live. The agent measures at most one server per minute (the stalest one), so these are
+                                per-server intervals, not a node-wide sweep period.
+                            </p>
+                            <Field label="Running server interval (seconds)">
+                                <TextField
+                                    type="number"
+                                    min={0}
+                                    max={86400}
+                                    value={form.disk_usage_running_interval_seconds}
+                                    onChange={(e) => set("disk_usage_running_interval_seconds", e.target.value)}
+                                    required
+                                />
+                                <p className="mt-1 text-xs text-text-muted">
+                                    How often a running server&apos;s data directory is re-measured. Set to 0 to disable
+                                    sampling for running servers. Each measurement is a metadata walk — cheap for a world,
+                                    noticeable on a tree with hundreds of thousands of files.
+                                </p>
+                            </Field>
+                            <Field label="Stopped server interval (seconds)">
+                                <TextField
+                                    type="number"
+                                    min={0}
+                                    max={604800}
+                                    value={form.disk_usage_stopped_interval_seconds}
+                                    onChange={(e) => set("disk_usage_stopped_interval_seconds", e.target.value)}
+                                    required
+                                />
+                                <p className="mt-1 text-xs text-text-muted">
+                                    How often a stopped server&apos;s data directory is re-measured. Stopped data only
+                                    moves through uploads, edits and backups, so this is usually much longer. Set to 0 to
+                                    disable sampling for stopped servers.
                                 </p>
                             </Field>
                         </section>

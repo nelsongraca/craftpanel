@@ -49,7 +49,10 @@ data class PatchSettingsRequest(
     @SerialName("metrics_poll_interval_seconds") val metricsPollIntervalSeconds: Int? = null,
     @SerialName("metrics_collection_concurrency") val metricsCollectionConcurrency: Int? = null,
     @SerialName("agent_reconcile_interval_seconds") val agentReconcileIntervalSeconds: Int? = null,
-    @SerialName("image_refresh_interval_seconds") val imageRefreshIntervalSeconds: Int? = null
+    @SerialName("image_refresh_interval_seconds") val imageRefreshIntervalSeconds: Int? = null,
+    // Per-server data directory sizing cadence in seconds; 0 disables that state.
+    @SerialName("disk_usage_running_interval_seconds") val diskUsageRunningIntervalSeconds: Int? = null,
+    @SerialName("disk_usage_stopped_interval_seconds") val diskUsageStoppedIntervalSeconds: Int? = null
 )
 
 class SystemService(
@@ -134,6 +137,12 @@ class SystemService(
         if (req.imageRefreshIntervalSeconds != null && req.imageRefreshIntervalSeconds !in 0..604_800) {
             throw UnprocessableException("image_refresh_interval_seconds must be between 0 and 604800")
         }
+        if (req.diskUsageRunningIntervalSeconds != null && req.diskUsageRunningIntervalSeconds !in 0..86_400) {
+            throw UnprocessableException("disk_usage_running_interval_seconds must be between 0 and 86400")
+        }
+        if (req.diskUsageStoppedIntervalSeconds != null && req.diskUsageStoppedIntervalSeconds !in 0..604_800) {
+            throw UnprocessableException("disk_usage_stopped_interval_seconds must be between 0 and 604800")
+        }
 
         val current = settingsProvider.current()
         val newToken = req.cfApiToken?.takeIf { it.isNotBlank() }
@@ -157,11 +166,9 @@ class SystemService(
             if (zoneId != null) {
                 try {
                     dnsProviderFactory(DnsConfig(resolvedProvider, resolvedToken))?.verifyZone(zoneId)
-                }
-                catch (e: CancellationException) {
+                } catch (e: CancellationException) {
                     throw e
-                }
-                catch (e: Exception) {
+                } catch (e: Exception) {
                     throw UnprocessableException("DNS settings rejected: ${e.message}")
                 }
             }
@@ -195,6 +202,8 @@ class SystemService(
             if (req.metricsCollectionConcurrency != null) put("metrics_collection_concurrency", req.metricsCollectionConcurrency.toString())
             if (req.agentReconcileIntervalSeconds != null) put("agent_reconcile_interval_seconds", req.agentReconcileIntervalSeconds.toString())
             if (req.imageRefreshIntervalSeconds != null) put("image_refresh_interval_seconds", req.imageRefreshIntervalSeconds.toString())
+            if (req.diskUsageRunningIntervalSeconds != null) put("disk_usage_running_interval_seconds", req.diskUsageRunningIntervalSeconds.toString())
+            if (req.diskUsageStoppedIntervalSeconds != null) put("disk_usage_stopped_interval_seconds", req.diskUsageStoppedIntervalSeconds.toString())
         }
         transaction {
             updates.forEach { (k, v) ->
@@ -247,7 +256,9 @@ class SystemService(
             "restart_window_seconds",
             "jvm_metrics_poll_interval_seconds",
             "image_refresh_interval_seconds",
-            "image_mc_router"
+            "image_mc_router",
+            "disk_usage_running_interval_seconds",
+            "disk_usage_stopped_interval_seconds"
         )
     }
 }

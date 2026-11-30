@@ -17,11 +17,7 @@ import org.slf4j.LoggerFactory
  * when an operator changes a backing setting, so connected agents apply the change live instead of
  * waiting for the next reconnect.
  */
-class AgentRuntimeSettingsService(
-    private val settingsProvider: SettingsProvider,
-    private val nodeRepository: NodeRepository,
-    private val gateway: AgentGateway
-) {
+class AgentRuntimeSettingsService(private val settingsProvider: SettingsProvider, private val nodeRepository: NodeRepository, private val gateway: AgentGateway) {
 
     private val log = LoggerFactory.getLogger(AgentRuntimeSettingsService::class.java)
 
@@ -38,6 +34,8 @@ class AgentRuntimeSettingsService(
             jvmMetricsPollIntervalSeconds = s.jvmMetricsPollIntervalSeconds
             imageRefreshIntervalSeconds = s.imageRefreshIntervalSeconds
             mcRouterImage = s.imageMcRouter
+            diskUsageRunningIntervalSeconds = s.diskUsageRunningIntervalSeconds
+            diskUsageStoppedIntervalSeconds = s.diskUsageStoppedIntervalSeconds
         }
     }
 

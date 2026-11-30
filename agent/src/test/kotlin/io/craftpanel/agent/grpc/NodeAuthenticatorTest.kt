@@ -165,6 +165,8 @@ class NodeAuthenticatorTest :
                         }
                         jvmMetricsPollIntervalSeconds = 60
                         imageRefreshIntervalSeconds = 86_400
+                        diskUsageRunningIntervalSeconds = 3600
+                        diskUsageStoppedIntervalSeconds = 21_600
                     }
                 }
             }
@@ -199,6 +201,8 @@ class NodeAuthenticatorTest :
                         }
                         jvmMetricsPollIntervalSeconds = 15
                         imageRefreshIntervalSeconds = 86_400
+                        diskUsageRunningIntervalSeconds = 3600
+                        diskUsageStoppedIntervalSeconds = 21_600
                     }
                 }
             }

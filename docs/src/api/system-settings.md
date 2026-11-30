@@ -24,6 +24,8 @@ see [Configuration & Secrets](../tech-stack/configuration.md).
     "default_port_range_start": 25570,
     "default_port_range_end": 26070,
     "jvm_metrics_poll_interval_seconds": 30,
+    "disk_usage_running_interval_seconds": 3600,
+    "disk_usage_stopped_interval_seconds": 21600,
     "dns_domain_suffix": "mc.example.com",
     "dns_zone_id": "023e105f4ecef8ad9ca31a8482d7aca9"
   },
