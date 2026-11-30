@@ -8,12 +8,17 @@ import io.craftpanel.proto.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
+import java.nio.file.Files
 
 class MigrationHandler(private val config: AgentConfig, private val containerManager: ContainerManager, private val rsyncMigrator: RsyncMigrator) {
 
     private val log = LoggerFactory.getLogger(MigrationHandler::class.java)
 
     suspend fun handlePrepareRsyncReceive(cmd: PrepareRsyncReceiveCommand, out: AgentOutbound) {
+        // The agent sees the same storage at dataBasePath; create the directory here so it is
+        // owned by the agent's uid. Letting Docker create the bind source instead makes it
+        // root-owned and the agent can no longer manage the server's data tree.
+        withContext(Dispatchers.IO) { Files.createDirectories(serverDataRoot(config.dataBasePath, cmd.serverId)) }
         // Docker resolves bind sources on the host, not inside this container — use the host path.
         val destPath = serverDataRoot(config.hostDataBasePath, cmd.serverId).toString()
         log.info("Migration ${cmd.migrationId}: preparing rsync receiver on port ${cmd.port} → $destPath")
@@ -48,6 +53,8 @@ class MigrationHandler(private val config: AgentConfig, private val containerMan
     suspend fun handleStartRsync(cmd: StartRsyncCommand, out: AgentOutbound) {
         // A clone reads the source server's data dir while `server_id` is the new target.
         val dataServerId = cmd.sourceServerId.ifEmpty { cmd.serverId }
+        // Create the tree as the agent's uid first — see handlePrepareRsyncReceive.
+        withContext(Dispatchers.IO) { Files.createDirectories(serverDataRoot(config.dataBasePath, dataServerId)) }
         // Docker resolves bind sources on the host, not inside this container — use the host path.
         val sourcePath = serverDataRoot(config.hostDataBasePath, dataServerId).toString()
         log.info("Migration ${cmd.migrationId}: starting rsync transfer (final=${cmd.isFinalPass})")
