@@ -120,7 +120,7 @@ open class MigrationCoordinator(
             plan.serverRow,
             DesiredStatus.RUNNING,
             nodeId = plan.sourceNodeIdStr,
-            noRestart = true,
+            noRestart = true
         )
         if (sent) {
             plan.sourceGuarded = true
@@ -146,17 +146,7 @@ open class MigrationCoordinator(
         plan.sourceGuarded = false
     }
 
-    open fun allocateRsyncPort(plan: MigrationPlan): Int {
-        val port = portAllocator.allocate(plan.targetNodeId)
-        transaction {
-            PortRegistry.insert {
-                it[PortRegistry.nodeId] = EntityID(plan.targetNodeId, Nodes)
-                it[PortRegistry.port] = port
-                it[PortRegistry.protocol] = "TCP"
-            }
-        }
-        return port
-    }
+    open fun allocateRsyncPort(plan: MigrationPlan): Int = RsyncPortAllocator.allocate(portAllocator, plan.targetNodeId)
 
     open fun updateProxyBackendsAfterMigration(serverId: Uuid, targetIp: String, port: Int) {
         val proxyServerIds = proxyBackendRepository.findProxyServersForBackend(serverId)

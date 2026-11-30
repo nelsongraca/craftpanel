@@ -14,7 +14,7 @@ fun Route.registerAppRoutes() {
     nodeIpRoutes()
     nodesRoutes(get())
     networksRoutes(get(), get())
-    serversRoutes(get(), get(), get(), get(), get<ServerExposureService>(), get(), get())
+    serversRoutes(get(), get(), get(), get(), get<ServerExposureService>(), get(), get(), get())
     serverExtraPortsRoutes(get(), get(), get())
     usersRoutes(get())
     groupsRoutes(get())

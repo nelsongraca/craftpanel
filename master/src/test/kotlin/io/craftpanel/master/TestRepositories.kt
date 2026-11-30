@@ -17,4 +17,5 @@ class TestRepositories {
     val statusHistoryRepository = ServerStatusHistoryRepositoryImpl()
     val serverJobRepository = ServerJobRepositoryImpl()
     val serverRepository = ServerRepositoryImpl()
+    val cloneRepository = ServerCloneRepositoryImpl()
 }

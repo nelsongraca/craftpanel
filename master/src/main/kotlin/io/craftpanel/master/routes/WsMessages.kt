@@ -77,6 +77,9 @@ data class BackupProgressPayload(val serverId: String, val backupId: String, val
 data class BackupCompletePayload(val serverId: String, val backupId: String, val status: BackupStatus, val sizeBytes: Long, val errorMessage: String? = null, val completedAt: String)
 
 @Serializable
+data class CloneProgressPayload(val serverId: String, val cloneId: String, val status: String, val percentComplete: Int, val bytesTransferred: Long, val error: String? = null, val recordedAt: String)
+
+@Serializable
 data class AlertPayload(
     val eventId: String,
     val thresholdId: String,

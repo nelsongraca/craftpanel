@@ -23,4 +23,7 @@ interface AgentGateway {
     fun rebuildSymlinks(nodeId: String)
 
     val agentEvents: SharedFlow<AgentEvent>
+
+    /** Publish a master-side event (clone progress, alert firings) onto the shared agent bus. */
+    suspend fun emit(event: AgentEvent)
 }

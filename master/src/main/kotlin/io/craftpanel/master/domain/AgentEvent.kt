@@ -46,6 +46,10 @@ sealed class AgentEvent {
 
     data class RsyncCompleteEvent(val migrationId: String, val isFinalPass: Boolean, val success: Boolean, val errorMessage: String) : AgentEvent()
 
+    /** Dashboard progress for a clone data copy; [cloneId] is the `server_clones` job id. */
+    data class CloneProgressEvent(val serverId: String, val cloneId: String, val status: String, val percentComplete: Int, val bytesTransferred: Long, val error: String?, val recordedAt: Instant) :
+        AgentEvent()
+
     data class NodeMetricsEvent(
         val nodeId: String,
         val cpuPercent: Double,

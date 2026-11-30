@@ -20,11 +20,7 @@ import kotlin.uuid.Uuid
  * send/emit surface every service depends on. Extracted from [ControlServiceImpl] so the gRPC
  * transport does not also own gateway state.
  */
-class AgentRegistry(
-    private val agentEventsFlow: MutableSharedFlow<AgentEvent>,
-    private val serverRepository: ServerRepository,
-    private val backupRepository: BackupRepository
-) : AgentGateway {
+class AgentRegistry(private val agentEventsFlow: MutableSharedFlow<AgentEvent>, private val serverRepository: ServerRepository, private val backupRepository: BackupRepository) : AgentGateway {
 
     private val log = LoggerFactory.getLogger(AgentRegistry::class.java)
 
@@ -47,7 +43,7 @@ class AgentRegistry(
     fun isConnected(nodeId: String): Boolean = connectedAgents.containsKey(nodeId)
 
     /** Emit an event onto the shared bus (alert firings, node health changes). */
-    suspend fun emit(event: AgentEvent) {
+    override suspend fun emit(event: AgentEvent) {
         agentEventsFlow.emit(event)
     }
 

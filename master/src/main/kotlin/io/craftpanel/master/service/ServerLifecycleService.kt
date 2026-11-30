@@ -2,6 +2,7 @@ package io.craftpanel.master.service
 
 import io.craftpanel.master.domain.DesiredStatus
 import io.craftpanel.master.domain.ServerStatus
+import io.craftpanel.master.service.repo.ServerCloneRepository
 import io.craftpanel.master.service.repo.ServerRepository
 import io.craftpanel.master.service.repo.ServerView
 import io.craftpanel.master.service.repo.disabledReason
@@ -20,11 +21,15 @@ class ServerLifecycleService(
     private val serverIntent: ServerIntent,
     private val proxyPatchWriter: ProxyPatchWriter,
     private val backendForwardingService: BackendForwardingService,
-    private val specSync: ServerSpecSync
+    private val specSync: ServerSpecSync,
+    private val cloneRepository: ServerCloneRepository
 ) {
 
     suspend fun startServer(id: Uuid) {
         val serverRow = serverRepository.findById(id) ?: throw NotFoundException("Server not found")
+        // A data copy writes into the server's data dir; starting now would race the copy and let
+        // the container generate a fresh world over the incoming files.
+        if (cloneRepository.findActiveForServer(id) != null) throw ConflictException("Data copy in progress")
         val desired = DesiredStatus.fromDb(serverRow.desiredStatus)
         val reported = ServerStatus.fromDb(serverRow.status)
         // Conflict on agent-reported state (not intent): a server the agent already reports as

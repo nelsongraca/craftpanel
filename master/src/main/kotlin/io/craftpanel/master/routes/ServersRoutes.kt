@@ -21,7 +21,8 @@ fun Route.serversRoutes(
     lifecycleService: ServerLifecycleService,
     exposureService: ServerExposureService,
     serverHostnames: ServerHostnames,
-    exportService: ExportService
+    exportService: ExportService,
+    cloneDataService: CloneDataService
 ) {
     authenticate(JWT_AUTH) {
         route("/api/servers") {
@@ -42,7 +43,10 @@ fun Route.serversRoutes(
                         .map { it.id }
                         .toSet()
                 }
-                call.respond(rows.map { it.toResponse(serverHostnames, it.id in migratingIds) })
+                val activeClones = cloneDataService.activeStatuses()
+                call.respond(
+                    rows.map { it.toResponse(serverHostnames, it.id in migratingIds, activeClones[it.id]) }
+                )
             }
 
             post("", {
@@ -93,7 +97,7 @@ fun Route.serversRoutes(
                 operationId = "cloneServer"
                 summary = "Clone a server's configuration under a new name"
                 description =
-                    "Copies display name, description, server type/loader, Minecraft version, environment variables, and mods/plugins. World/disk data is not copied. Node, network, resources and expiry may be overridden; omitted fields fall back to the source."
+                    "Copies display name, description, server type/loader, Minecraft version, environment variables, and mods/plugins. Optionally copies disk data (world/config/custom selection) as a background job; world/disk data is not copied unless data_copy is present. Node, network, resources and expiry may be overridden; omitted fields fall back to the source."
                 request {
                     pathParameter<String>("id")
                     body<CloneServerRequest>()
@@ -110,12 +114,17 @@ fun Route.serversRoutes(
                 call.requirePermission(Permission.SERVER_CREATE)
                 val sourceAuth = call.requireServerPermission(Permission.SERVER_VIEW)
                 val req = call.receive<CloneServerRequest>()
+                // Copying disk data reads the source's files, so it additionally needs SERVER_FILES.
+                if (req.dataCopy != null) call.requireServerPermission(Permission.SERVER_FILES)
                 if (!req.networkId.isNullOrEmpty()) {
                     val targetNetworkId = runCatching { Uuid.parse(req.networkId) }.getOrNull()
                         ?: throw BadRequestException("Invalid network_id")
                     call.requireNetworkPermission(targetNetworkId, Permission.NETWORK_VIEW)
                 }
                 if (req.expiresAt != null) call.requirePermission(Permission.SERVER_EXPIRES)
+                // Expand/validate the selection before creating the server, so a bad request never
+                // leaves a stray server behind.
+                val selection = req.dataCopy?.let { cloneDataService.resolve(sourceAuth.serverId, it) }
                 val row = provisioning.clone(
                     sourceAuth.serverId,
                     req.name,
@@ -127,7 +136,44 @@ fun Route.serversRoutes(
                     networkId = req.networkId,
                     expiresAt = req.expiresAt
                 )
-                call.respond(HttpStatusCode.Created, row.toResponse(serverHostnames, false))
+                if (selection != null) {
+                    try {
+                        cloneDataService.start(row.id, sourceAuth.serverId, selection)
+                    } catch (e: Exception) {
+                        // A job that cannot even be created (e.g. a conflicting active copy) must not
+                        // leave the freshly provisioned server behind.
+                        runCatching { serverService.deleteServer(row.id) }
+                        throw e
+                    }
+                }
+                call.respond(
+                    HttpStatusCode.Created,
+                    row.toResponse(serverHostnames, false, cloneDataService.statusFor(row.id))
+                )
+            }
+
+            post("/{id}/clone-data/retry", {
+                operationId = "retryCloneData"
+                summary = "Retry a failed clone data copy"
+                description =
+                    "Re-runs the most recent data-copy job for the server with its original selection. Returns 409 while a copy is active and 404 when the server never had a data copy."
+                request { pathParameter<String>("id") }
+                response {
+                    code(HttpStatusCode.Accepted) { body<CloneJobStatus>() }
+                    code(HttpStatusCode.Conflict) { body<ErrorResponse>() }
+                    code(HttpStatusCode.NotFound) { body<ErrorResponse>() }
+                    code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
+                    code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
+                }
+            }) {
+                val auth = call.requireServerPermission(Permission.SERVER_FILES)
+                val sourceId = cloneDataService.latestSourceId(auth.serverId)
+                    ?: throw NotFoundException("No data copy to retry for this server")
+                call.requireServerPermission(sourceId, Permission.SERVER_VIEW)
+                cloneDataService.retry(auth.serverId)
+                val status = cloneDataService.statusFor(auth.serverId)
+                    ?: throw ConflictException("Data copy is no longer running")
+                call.respond(HttpStatusCode.Accepted, status)
             }
 
             get("/{id}", {
@@ -143,7 +189,13 @@ fun Route.serversRoutes(
             }) {
                 val auth = call.requireServerPermission(Permission.SERVER_VIEW)
                 val row = queryService.getServer(auth.serverId)
-                call.respond(row.toResponse(serverHostnames, queryService.isMigrating(auth.serverId)))
+                call.respond(
+                    row.toResponse(
+                        serverHostnames,
+                        queryService.isMigrating(auth.serverId),
+                        cloneDataService.statusFor(auth.serverId)
+                    )
+                )
             }
 
             patch("/{id}", {

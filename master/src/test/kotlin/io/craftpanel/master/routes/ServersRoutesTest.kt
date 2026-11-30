@@ -13,6 +13,7 @@ import io.craftpanel.master.service.repo.*
 import io.craftpanel.master.service.repo.impl.*
 import io.craftpanel.proto.ServerDesiredState
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.ktor.client.call.*
@@ -20,6 +21,9 @@ import io.ktor.client.request.*
 import io.ktor.http.*
 import io.ktor.server.routing.*
 import io.ktor.server.testing.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -110,7 +114,8 @@ class ServersRoutesTest :
                     writeFile = { _, _, _ -> },
                     specSync = specSync
                 ),
-                specSync = specSync
+                specSync = specSync,
+                cloneRepository = repos.cloneRepository
             )
             val exposureService = ServerExposureService(
                 dnsProvider = { dnsProvider },
@@ -137,6 +142,15 @@ class ServersRoutesTest :
                 modRepository = repos.modRepository,
                 networkService = networkService,
                 serverHostnames = serverHostnames
+            )
+            val cloneDataService = CloneDataService(
+                cloneRepository = repos.cloneRepository,
+                serverRepository = serverRepository,
+                nodeRepository = nodeRepository,
+                envVarsRepository = repos.envVarsRepository,
+                portAllocator = createTestPortAllocator(repos.portRepository),
+                gateway = gateway,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             )
             serversRoutes(
                 ServerService(
@@ -170,7 +184,8 @@ class ServersRoutesTest :
                     proxyBackendRepository = repos.proxyBackendRepository,
                     provisioning = provisioning,
                     networkService = networkService
-                )
+                ),
+                cloneDataService
             )
         }
 
@@ -2573,6 +2588,163 @@ class ServersRoutesTest :
                 resp.status shouldBe HttpStatusCode.Created
                 val cloneId = Uuid.parse(resp.body<JsonObject>()["id"]!!.jsonPrimitive.content)
                 repos.serverRepository.findById(cloneId)!!.networkId shouldBe netA
+            }
+        }
+
+        test("POST clone without data_copy creates no data-copy job") {
+            testApplication {
+                testApp { jwtManager -> configureServersTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+                val sourceId = createServer(nodeId, "source")
+
+                val resp = client.post("/api/servers/$sourceId/clone") {
+                    bearerAuth(tokenFor(userId))
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"name":"clone-config-only"}""")
+                }
+                resp.status shouldBe HttpStatusCode.Created
+                val body = resp.body<JsonObject>()
+                body["clone_job"] shouldBe null
+                val cloneId = Uuid.parse(body["id"]!!.jsonPrimitive.content)
+                repos.cloneRepository.findLatestForServer(cloneId) shouldBe null
+            }
+        }
+
+        test("POST clone with data_copy creates a job and returns clone_job") {
+            testApplication {
+                testApp { jwtManager -> configureServersTest(gateway = TestAgentGateway(sendResult = false)) }
+                val client = jsonClient()
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+                val sourceId = createServer(nodeId, "source")
+
+                val resp = client.post("/api/servers/$sourceId/clone") {
+                    bearerAuth(tokenFor(userId))
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"name":"clone-with-data","data_copy":{"mode":"all"}}""")
+                }
+                resp.status shouldBe HttpStatusCode.Created
+                val body = resp.body<JsonObject>()
+                val cloneId = Uuid.parse(body["id"]!!.jsonPrimitive.content)
+                val job = repos.cloneRepository.findLatestForServer(cloneId)
+                job.shouldNotBeNull()
+                job.mode shouldBe "all"
+                body["clone_job"]!!.jsonObject["status"]!!.jsonPrimitive.content shouldBe job.status
+            }
+        }
+
+        test("POST clone with data_copy requires server.files on the source") {
+            testApplication {
+                testApp { jwtManager -> configureServersTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                createGroupWithPermissions("CreateAndViewOnly", "server.create", "server.view")
+                assignGlobalGroup(userId, "CreateAndViewOnly")
+                val nodeId = createNode()
+                val sourceId = createServer(nodeId, "source")
+
+                val resp = client.post("/api/servers/$sourceId/clone") {
+                    bearerAuth(tokenFor(userId))
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"name":"clone-no-files","data_copy":{"mode":"all"}}""")
+                }
+                resp.status shouldBe HttpStatusCode.Forbidden
+            }
+        }
+
+        test("POST clone with an invalid data_copy mode is rejected before creating the server") {
+            testApplication {
+                testApp { jwtManager -> configureServersTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+                val sourceId = createServer(nodeId, "source")
+
+                val resp = client.post("/api/servers/$sourceId/clone") {
+                    bearerAuth(tokenFor(userId))
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"name":"clone-bad-mode","data_copy":{"mode":"everything"}}""")
+                }
+                resp.status shouldBe HttpStatusCode.UnprocessableEntity
+                transaction {
+                    Servers.selectAll().where { Servers.name eq "clone-bad-mode" }.count() shouldBe 0L
+                }
+            }
+        }
+
+        test("POST start is rejected while a data copy is active") {
+            testApplication {
+                testApp { jwtManager -> configureServersTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+                val sourceId = createServer(nodeId, "source")
+                val serverId = createServer(nodeId, "target")
+                repos.cloneRepository.create(serverId, sourceId, nodeId, nodeId, "all", "", "")
+
+                val resp = client.post("/api/servers/$serverId/start") {
+                    bearerAuth(tokenFor(userId))
+                }
+                resp.status shouldBe HttpStatusCode.Conflict
+            }
+        }
+
+        test("DELETE cancels an active data copy and cascades the job row") {
+            testApplication {
+                testApp { jwtManager -> configureServersTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+                val sourceId = createServer(nodeId, "source")
+                val serverId = createServer(nodeId, "target")
+                repos.cloneRepository.create(serverId, sourceId, nodeId, nodeId, "all", "", "")
+
+                val resp = client.delete("/api/servers/$serverId") {
+                    bearerAuth(tokenFor(userId))
+                }
+                resp.status shouldBe HttpStatusCode.NoContent
+                repos.cloneRepository.findLatestForServer(serverId) shouldBe null
+            }
+        }
+
+        test("POST clone-data/retry returns 404 when the server never had a copy") {
+            testApplication {
+                testApp { jwtManager -> configureServersTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+                val serverId = createServer(nodeId, "target")
+
+                val resp = client.post("/api/servers/$serverId/clone-data/retry") {
+                    bearerAuth(tokenFor(userId))
+                }
+                resp.status shouldBe HttpStatusCode.NotFound
+            }
+        }
+
+        test("POST clone-data/retry returns 409 while a copy is active") {
+            testApplication {
+                testApp { jwtManager -> configureServersTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+                val sourceId = createServer(nodeId, "source")
+                val serverId = createServer(nodeId, "target")
+                repos.cloneRepository.create(serverId, sourceId, nodeId, nodeId, "all", "", "")
+
+                val resp = client.post("/api/servers/$serverId/clone-data/retry") {
+                    bearerAuth(tokenFor(userId))
+                }
+                resp.status shouldBe HttpStatusCode.Conflict
             }
         }
 

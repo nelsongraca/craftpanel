@@ -1,7 +1,7 @@
 package io.craftpanel.master
 
-import io.craftpanel.common.ContainerNames
 import io.craftpanel.common.BuildInfo
+import io.craftpanel.common.ContainerNames
 import io.craftpanel.master.auth.JWT_AUTH
 import io.craftpanel.master.auth.JwtManager
 import io.craftpanel.master.config.AppConfig
@@ -139,8 +139,7 @@ fun Application.module() {
                 this@module.log.warn("CORS: no PUBLIC_URLS configured — allowing all origins (dev mode)")
                 anyHost()
             }
-        }
-        else {
+        } else {
             for (origin in appConfig.cors.origins) {
                 allowHost(origin.host, schemes = listOf(origin.scheme))
             }
@@ -180,7 +179,10 @@ fun Application.module() {
         fun logClientError(call: ApplicationCall, status: HttpStatusCode, ex: Throwable) {
             httpLog.debug(
                 "{} {} -> {}: {}",
-                call.request.httpMethod.value, call.request.path(), status.value, ex.message
+                call.request.httpMethod.value,
+                call.request.path(),
+                status.value,
+                ex.message
             )
         }
 
@@ -203,7 +205,10 @@ fun Application.module() {
         exception<BadGatewayException> { call, ex ->
             httpLog.warn(
                 "{} {} -> 502: {}",
-                call.request.httpMethod.value, call.request.path(), ex.message, ex
+                call.request.httpMethod.value,
+                call.request.path(),
+                ex.message,
+                ex
             )
             call.respond(HttpStatusCode.BadGateway, ErrorResponse(ex.message ?: "Bad gateway"))
         }
@@ -220,7 +225,10 @@ fun Application.module() {
             if (ex is CancellationException) throw ex
             httpLog.error(
                 "{} {} -> 500: unhandled {}",
-                call.request.httpMethod.value, call.request.path(), ex::class.simpleName, ex
+                call.request.httpMethod.value,
+                call.request.path(),
+                ex::class.simpleName,
+                ex
             )
             call.respond(HttpStatusCode.InternalServerError, ErrorResponse("Internal server error"))
         }
@@ -248,6 +256,7 @@ fun Application.module() {
             schema<ServerPlayersPayload>("ServerPlayersPayload")
             schema<BackupProgressPayload>("BackupProgressPayload")
             schema<BackupCompletePayload>("BackupCompletePayload")
+            schema<CloneProgressPayload>("CloneProgressPayload")
             schema<AlertPayload>("AlertPayload")
             schema<NodeMetricsPayload>("NodeMetricsPayload")
             schema<NodeStatusPayload>("NodeStatusPayload")

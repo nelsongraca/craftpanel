@@ -10,6 +10,7 @@ class TestAgentGateway(override val agentEvents: SharedFlow<AgentEvent> = Mutabl
 
     val sent = mutableListOf<Pair<String, MasterMessage>>()
     val symlinkRebuilds = mutableListOf<String>()
+    val emitted = mutableListOf<AgentEvent>()
 
     override fun sendToNode(nodeId: String, msg: MasterMessage): Boolean {
         sent.add(nodeId to msg)
@@ -23,5 +24,9 @@ class TestAgentGateway(override val agentEvents: SharedFlow<AgentEvent> = Mutabl
 
     override fun rebuildSymlinks(nodeId: String) {
         symlinkRebuilds.add(nodeId)
+    }
+
+    override suspend fun emit(event: AgentEvent) {
+        emitted.add(event)
     }
 }

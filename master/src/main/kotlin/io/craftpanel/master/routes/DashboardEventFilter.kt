@@ -17,6 +17,7 @@ internal enum class WsEventType(val event: String) {
     SERVER_PLAYERS("server.players"),
     SERVER_BACKUP_PROGRESS("server.backup.progress"),
     SERVER_BACKUP_COMPLETE("server.backup.complete"),
+    SERVER_CLONE_PROGRESS("server.clone.progress"),
     ALERT_FIRED("alert.fired"),
     ALERT_RESOLVED("alert.resolved");
 
@@ -171,6 +172,24 @@ class DashboardEventFilter(
         }
 
         is AgentEvent.RsyncReadyEvent, is AgentEvent.RsyncProgressEvent, is AgentEvent.RsyncCompleteEvent -> null
+
+        is AgentEvent.CloneProgressEvent -> {
+            val sid = runCatching { Uuid.parse(event.serverId) }.getOrNull() ?: return null
+            val netId = serverNetworkId(event.serverId)
+            if (!canViewServer(sid, netId)) return null
+            envelope(
+                WsEventType.SERVER_CLONE_PROGRESS,
+                CloneProgressPayload(
+                    event.serverId,
+                    event.cloneId,
+                    event.status,
+                    event.percentComplete,
+                    event.bytesTransferred,
+                    event.error,
+                    event.recordedAt.toString()
+                )
+            )
+        }
     }
 
     fun snapshot(serverRows: List<ServerView>, latestMetrics: Map<Uuid, ContainerMetricsRow?>, nodeRows: List<NodeRow>): WsEnvelope {

@@ -5,6 +5,8 @@ import io.craftpanel.master.domain.DesiredStatus
 import io.craftpanel.master.domain.ServerStatus
 import io.craftpanel.master.domain.ServerType
 import io.craftpanel.master.domain.synthesizeStatus
+import io.craftpanel.master.service.CloneDataCopy
+import io.craftpanel.master.service.CloneJobStatus
 import io.craftpanel.master.service.ServerHostnames
 import io.craftpanel.master.service.repo.ServerView
 import kotlinx.serialization.SerialName
@@ -46,7 +48,9 @@ data class ServerResponse(
     @SerialName("force_redownload") val forceRedownload: Boolean = false,
     @SerialName("jvm_metrics_enabled") val jvmMetricsEnabled: Boolean = true,
     // Admin override for the data directory name; null = server id.
-    @SerialName("data_dir_name") val dataDirName: String? = null
+    @SerialName("data_dir_name") val dataDirName: String? = null,
+    // In-flight/failed data-copy job for a cloned server; null when no copy ever ran or it completed.
+    @SerialName("clone_job") val cloneJob: CloneJobStatus? = null
 )
 
 @Serializable
@@ -80,7 +84,9 @@ data class CloneServerRequest(
     @SerialName("cpu_limit_millicores") val cpuLimitMillicores: Int? = null,
     @SerialName("node_id") val nodeId: String? = null,
     @SerialName("network_id") val networkId: String? = null,
-    @SerialName("expires_at") val expiresAt: String? = null
+    @SerialName("expires_at") val expiresAt: String? = null,
+    // Optional disk-data copy. Omitted = configuration-only clone (today's behaviour).
+    @SerialName("data_copy") val dataCopy: CloneDataCopy? = null
 )
 
 @Serializable
@@ -125,7 +131,7 @@ data class PatchExposureRequest(
     @SerialName("custom_hostname") val customHostname: String? = null
 )
 
-internal fun ServerView.toResponse(serverHostnames: ServerHostnames, isMigrating: Boolean): ServerResponse {
+internal fun ServerView.toResponse(serverHostnames: ServerHostnames, isMigrating: Boolean, cloneJob: CloneJobStatus? = null): ServerResponse {
     val canonicalHostname = serverHostnames.canonicalHostname(this)
     return ServerResponse(
         id = id.toString(),
@@ -165,6 +171,7 @@ internal fun ServerView.toResponse(serverHostnames: ServerHostnames, isMigrating
         disableHealthcheck = disableHealthcheck,
         forceRedownload = forceRedownload,
         jvmMetricsEnabled = jvmMetricsEnabled,
-        dataDirName = dataDirName
+        dataDirName = dataDirName,
+        cloneJob = cloneJob
     )
 }

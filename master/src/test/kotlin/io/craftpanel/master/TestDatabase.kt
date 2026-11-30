@@ -18,7 +18,7 @@ object TestDatabase {
             SchemaMigrator.migrate(
                 Users, RefreshTokens, RecoveryCodes, Groups, GroupPermissions, UserGroupAssignments,
                 ServerNetworks, Nodes, Servers, ServerEnvVars, NodeMetrics, PortRegistry, ServerMigrations,
-                MigrationStepLog, Backups, AlertThresholds, AlertEvents, ContainerMetrics, ServerMods,
+                MigrationStepLog, ServerClones, Backups, AlertThresholds, AlertEvents, ContainerMetrics, ServerMods,
                 SystemSettings, ServerJobs, ProxyBackends, ServerExtraPorts, TrustedDevices,
                 ServerStatusEvents
             )
@@ -33,7 +33,7 @@ object TestDatabase {
             // Deletion is children-first purely so the explicit clear does not depend on cascade.
             listOf(
                 AlertEvents, AlertThresholds, Backups, ServerMods, ProxyBackends,
-                MigrationStepLog, ServerMigrations, PortRegistry, ContainerMetrics,
+                MigrationStepLog, ServerMigrations, ServerClones, PortRegistry, ContainerMetrics,
                 ServerStatusEvents,
                 NodeMetrics, ServerEnvVars, ServerJobs, ServerExtraPorts, Servers, Nodes, ServerNetworks,
                 SystemSettings, TrustedDevices, RefreshTokens, RecoveryCodes, UserGroupAssignments, Groups, Users

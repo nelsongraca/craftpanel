@@ -106,6 +106,7 @@ class OpenApiSpecTask :
                             schema<ServerPlayersPayload>("ServerPlayersPayload")
                             schema<BackupProgressPayload>("BackupProgressPayload")
                             schema<BackupCompletePayload>("BackupCompletePayload")
+                            schema<CloneProgressPayload>("CloneProgressPayload")
                             schema<AlertPayload>("AlertPayload")
                             schema<NodeMetricsPayload>("NodeMetricsPayload")
                             schema<NodeStatusPayload>("NodeStatusPayload")

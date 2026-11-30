@@ -51,6 +51,7 @@ object DatabaseFactory {
                 Backups,
                 ServerMigrations,
                 MigrationStepLog,
+                ServerClones,
                 AlertThresholds,
                 AlertEvents,
                 ContainerMetrics,

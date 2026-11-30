@@ -30,6 +30,7 @@ val appModule = module {
     single<EnvVarsRepository> { EnvVarsRepositoryImpl() }
     single<ModRepository> { ModRepositoryImpl() }
     single<MigrationRepository> { MigrationRepositoryImpl() }
+    single<ServerCloneRepository> { ServerCloneRepositoryImpl() }
     single<PortRepository> { PortRepositoryImpl() }
     single { PortAllocator(nodeRepository = get(), portRepository = get()) }
     single<ServerExtraPortRepository> { ServerExtraPortRepositoryImpl(get()) }
@@ -226,7 +227,8 @@ val appModule = module {
             serverIntent = get(),
             proxyPatchWriter = get(),
             backendForwardingService = get(),
-            specSync = get()
+            specSync = get(),
+            cloneRepository = get()
         )
     }
     single {
@@ -330,6 +332,18 @@ val appModule = module {
         )
     }
     single { BackupJobHandler(get()) }
+    single {
+        CloneDataService(
+            cloneRepository = get(),
+            serverRepository = get(),
+            nodeRepository = get(),
+            envVarsRepository = get(),
+            portAllocator = get(),
+            gateway = get(),
+            scope = get(named("appScope")),
+            containerNamePrefix = get(named("containerPrefix"))
+        )
+    }
     single { ServerStartJobHandler(get()) }
     single { ServerStopJobHandler(get()) }
     single { ServerRestartJobHandler(get()) }
