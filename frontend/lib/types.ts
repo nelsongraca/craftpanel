@@ -2,6 +2,7 @@ export type {ServerResponse as Server} from "./generated/types.gen";
 export type {NodeResponse as Node} from "./generated/types.gen";
 export type {NodeStatus, NodeHealth} from "./generated/types.gen";
 export type {ServerStatus, ConfigMode, ServerType} from "./generated/types.gen";
+export type {CloneJobStatus, CloneDataCopy} from "./generated/types.gen";
 export type {ServerStatusEventPoint, ServerStatusHistoryResponse} from "./generated/types.gen";
 export type {BackupTrigger, BackupStatus} from "./generated/types.gen";
 export type {ModPinStrategy, MigrationStatus as MigrationStatusEnum, MigrationStepStatus} from "./generated/types.gen";

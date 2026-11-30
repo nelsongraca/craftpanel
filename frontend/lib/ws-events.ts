@@ -7,6 +7,7 @@ import type {
     ServerPlayersPayload,
     BackupProgressPayload,
     BackupCompletePayload,
+    CloneProgressPayload,
     AlertPayload,
 } from "@/lib/generated/types.gen";
 
@@ -19,6 +20,7 @@ export interface ServerEventMap {
     "server.players": ServerPlayersPayload;
     "server.backup.progress": BackupProgressPayload;
     "server.backup.complete": BackupCompletePayload;
+    "server.clone.progress": CloneProgressPayload;
     "alert.fired": AlertPayload;
     "alert.resolved": AlertPayload;
 }

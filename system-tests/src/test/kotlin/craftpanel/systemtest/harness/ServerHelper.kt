@@ -12,12 +12,19 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.openapitools.client.infrastructure.ClientException
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
 
 class ServerHelper(private val api: DefaultApi) {
 
-    private val httpClient = OkHttpClient()
+    private val httpClient = OkHttpClient.Builder()
+        // File reads/downloads stream through the agent; give a busy agent room instead of
+        // failing the assertion on OkHttp's 10s default read timeout.
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(90, TimeUnit.SECONDS)
+        .build()
 
     suspend fun uploadFile(serverId: String, path: String, content: ByteArray, token: String) {
         withContext(Dispatchers.IO) {
@@ -147,6 +154,20 @@ class ServerHelper(private val api: DefaultApi) {
         } ?: error("Backup $backupId did not complete within ${timeoutMs}ms")
     }
 
+    suspend fun readFile(serverId: String, path: String, token: String): ByteArray {
+        val request = okhttp3.Request.Builder()
+            .url("${SharedStack.masterApiUrl}/api/servers/$serverId/files/download?path=${URLEncoder.encode(path, "UTF-8")}")
+            .addHeader("Authorization", "Bearer $token")
+            .get()
+            .build()
+
+        val response = this.httpClient.newCall(request).execute()
+        response.use {
+            if (!it.isSuccessful) error("Read file failed: ${it.code} ${it.body.string()}")
+            return it.body.bytes()
+        }
+    }
+
     suspend fun awaitMigrationTerminal(migrationId: String, timeoutMs: Long = 180_000): MigrationResponse = pollUntilNotNull(timeoutMs) {
         api.getMigration(migrationId)
             .takeIf { it.status == MigrationStatus.COMPLETED || it.status == MigrationStatus.FAILED }
@@ -174,4 +195,21 @@ class ServerHelper(private val api: DefaultApi) {
         }
         println("[cleanup] Server $id did not stop within ${timeoutMs}ms (last status: ${lastStatus ?: "none"})")
     }
+
+    /**
+     * Clones [sourceId] to a new server, optionally copying disk data. Returns the clone's response.
+     */
+    suspend fun cloneServer(sourceId: String, nodeId: String, dataCopy: CloneDataCopy? = null): ServerResponse {
+        val request = CloneServerRequest(
+            name = "clone-${System.currentTimeMillis()}-${Random.nextInt(100000)}",
+            nodeId = nodeId,
+            dataCopy = dataCopy
+        )
+        return api.cloneServer(sourceId, request)
+    }
+
+    /** Waits until the server's clone job reports [status] (RUNNING | COMPLETED | FAILED). */
+    suspend fun awaitCloneJobStatus(serverId: String, status: String, timeoutMs: Long = 30_000): CloneJobStatus = pollUntilNotNull(timeoutMs) {
+        api.getServer(serverId).cloneJob?.takeIf { it.status == status }
+    } ?: error("Server $serverId did not reach clone job status $status within ${timeoutMs}ms")
 }

@@ -66,6 +66,7 @@ nav:
           - Server Management:
               - Overview: servers/index.md
               - Configuration: servers/configuration.md
+              - Cloning: servers/cloning.md
               - Mods & Plugins: servers/mods.md
               - File Explorer & Console: servers/files-console.md
           - Server Networks: servers/networks.md

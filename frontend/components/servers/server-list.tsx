@@ -199,6 +199,12 @@ export function ServerList({
                     {server.is_migrating && (
                         <p className="mt-1 font-mono text-xs leading-none text-warning">⟳ Migrating</p>
                     )}
+                    {server.clone_job?.status === "RUNNING" && (
+                        <p className="mt-1 font-mono text-xs leading-none text-accent">Copying data</p>
+                    )}
+                    {server.clone_job?.status === "FAILED" && (
+                        <p className="mt-1 font-mono text-xs leading-none text-error">Copy failed</p>
+                    )}
                     {server.disabled ? (
                         <p className="mt-1 font-mono text-xs leading-none text-warning">Disabled</p>
                     ) : (

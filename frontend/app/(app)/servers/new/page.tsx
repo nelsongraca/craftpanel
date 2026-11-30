@@ -80,6 +80,9 @@ export default function NewServerPage() {
     const [ramMb, setRamMb] = useState(2048);
     const [cpuCores, setCpuCores] = useState(0);
     const [expiresAt, setExpiresAt] = useState("");
+    const [dataMode, setDataMode] = useState<"all" | "config" | "custom">("all");
+    const [customInclude, setCustomInclude] = useState("");
+    const [customExclude, setCustomExclude] = useState("");
 
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -92,6 +95,14 @@ export default function NewServerPage() {
         if (!local) return undefined;
         const d = new Date(local);
         return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
+    }
+
+    /** One rsync pattern per line; blank lines are dropped. */
+    function splitPatterns(value: string): string[] {
+        return value
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean);
     }
 
     useEffect(() => {
@@ -188,6 +199,11 @@ export default function NewServerPage() {
                           node_id: nodeId,
                           network_id: networkId === cloneSourceNetworkIdRef.current ? undefined : networkId,
                           expires_at: canSetExpiry ? toExpiresAtIso(expiresAt) : undefined,
+                          data_copy: {
+                              mode: dataMode,
+                              include: dataMode === "custom" ? splitPatterns(customInclude) : [],
+                              exclude: dataMode === "custom" ? splitPatterns(customExclude) : [],
+                          },
                       },
                   })
                 : await createServer({body: buildBody()});
@@ -471,6 +487,74 @@ export default function NewServerPage() {
                         </FieldSelect>
                     </div>
                 </div>
+
+                {/* Data copy — clone mode only. The server row is created immediately; the disk
+                    copy runs in the background and gates start. */}
+                {cloneId && (
+                    <>
+                        <SectionHeading>Data</SectionHeading>
+
+                        <div className="space-y-4 rounded border border-border bg-surface p-4">
+                            <div>
+                                <Label htmlFor="data-mode">What to copy</Label>
+                                <FieldSelect
+                                    id="data-mode"
+                                    value={dataMode}
+                                    onChange={(e) => setDataMode(e.target.value as "all" | "config" | "custom")}
+                                >
+                                    <option value="all">Copy all data</option>
+                                    <option value="config">Configuration only</option>
+                                    <option value="custom">Custom selection</option>
+                                </FieldSelect>
+                                <p className="mt-1 text-xs text-text-muted">
+                                    {dataMode === "all" &&
+                                        "Copies the whole data directory, including worlds, logs and backups."}
+                                    {dataMode === "config" &&
+                                        "Copies plugin/server configuration, ops and whitelist — not worlds, logs or backups. Useful for upgrade testing."}
+                                    {dataMode === "custom" &&
+                                        "Copies only what matches the rsync patterns below. Includes act as an allowlist."}
+                                </p>
+                            </div>
+
+                            {dataMode === "custom" && (
+                                <>
+                                    <div>
+                                        <Label htmlFor="data-include">Include patterns</Label>
+                                        <FieldTextarea
+                                            id="data-include"
+                                            value={customInclude}
+                                            onChange={(e) => setCustomInclude(e.target.value)}
+                                            rows={3}
+                                            placeholder={"world/\nplugins/**"}
+                                        />
+                                        <p className="mt-1 text-xs text-text-muted">
+                                            One rsync pattern per line. Leave empty to copy everything not excluded.
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <Label htmlFor="data-exclude">Exclude patterns</Label>
+                                        <FieldTextarea
+                                            id="data-exclude"
+                                            value={customExclude}
+                                            onChange={(e) => setCustomExclude(e.target.value)}
+                                            rows={3}
+                                            placeholder={"*.log\nworld/**"}
+                                        />
+                                        <p className="mt-1 text-xs text-text-muted">
+                                            One rsync pattern per line. Excludes win over includes.
+                                        </p>
+                                    </div>
+                                </>
+                            )}
+
+                            <div className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+                                The copy runs in the background and the new server cannot start until it finishes. Copying
+                                from a running source may yield an inconsistent world — stop the source first for a
+                                guaranteed-consistent copy.
+                            </div>
+                        </div>
+                    </>
+                )}
 
                 {/* Resources */}
                 <SectionHeading>Resources</SectionHeading>

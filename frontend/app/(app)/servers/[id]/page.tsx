@@ -17,12 +17,13 @@ import {
     Trash2,
     X,
 } from "lucide-react";
-import {exportServer, getNetwork, getNode, getServer, getServerMetrics} from "@/lib/generated/sdk.gen";
+import {exportServer, getNetwork, getNode, getServer, getServerMetrics, retryCloneData} from "@/lib/generated/sdk.gen";
 import {useAuth} from "@/lib/auth-context";
 import {hasPermission, scopedPermissions} from "@/lib/permissions";
-import type {Network, Node, Server} from "@/lib/types";
+import type {CloneJobStatus, Network, Node, Server} from "@/lib/types";
 import {useWs} from "@/lib/ws-context";
 import {serverExpired, serverStatusLabel, serverStatusVariant} from "@/lib/status";
+import {fmtBytes} from "@/lib/utils/format";
 import {Badge} from "@/components/ui/badge";
 import {Skeleton} from "@/components/ui/skeleton";
 import {Empty, EmptyDescription} from "@/components/ui/empty";
@@ -98,6 +99,8 @@ export default function ServerDetailPage() {
     // Live WS data
     const [liveMetrics, setLiveMetrics] = useState<LiveMetrics | null>(null);
     const [livePlayers, setLivePlayers] = useState<LivePlayers | null>(null);
+    // Background data-copy job for a cloned server; seeded from REST, updated by WS.
+    const [cloneJob, setCloneJob] = useState<CloneJobStatus | null>(null);
 
     // Bumped to force-open the General Settings edit form from another tab (e.g. Configuration).
     const [generalOpenSignal, setGeneralOpenSignal] = useState<number | undefined>(undefined);
@@ -109,6 +112,7 @@ export default function ServerDetailPage() {
         if (response?.status === 404) setNotFound(true);
         if (data) {
             setServer(data);
+            setCloneJob(data.clone_job ?? null);
             // Seed players from the persisted last-known values so the count renders on first
             // paint instead of waiting for the next WS push.
             if (data.last_player_count != null) {
@@ -226,13 +230,27 @@ export default function ServerDetailPage() {
                 list: payload.player_list,
             });
         });
+        const unsubClone = subscribe("server.clone.progress", (payload) => {
+            if (payload.server_id !== id) return;
+            setCloneJob({
+                id: payload.clone_id,
+                status: payload.status,
+                percent: payload.percent_complete,
+                bytes_transferred: payload.bytes_transferred,
+                error: payload.error ?? null,
+            });
+            // A terminal event changes the start gate; re-read the server so the header actions
+            // reflect it without waiting for the 30s poll.
+            if (payload.status !== "RUNNING") void fetchServer();
+        });
         return () => {
             unsubSnapshot();
             unsubMetrics();
             unsubStatus();
             unsubPlayers();
+            unsubClone();
         };
-    }, [subscribe, id]);
+    }, [subscribe, id, fetchServer]);
 
     // Actions
 
@@ -276,6 +294,16 @@ export default function ServerDetailPage() {
         URL.revokeObjectURL(url);
     }
 
+    async function retryClone() {
+        setActionError(null);
+        const {data, error} = await retryCloneData({path: {id}});
+        if (error || !data) {
+            setActionError(error?.message ?? "Failed to retry data copy");
+            return;
+        }
+        setCloneJob(data);
+    }
+
     // Loading / not-found guards
 
     if (loading) {
@@ -310,6 +338,7 @@ export default function ServerDetailPage() {
     const isModServerType = isModLoaderType(server.server_type);
     const serverPerms = scopedPermissions(permissions, user?.server_permissions ?? {}, server.id);
     const expired = serverExpired(server.expires_at);
+    const copying = cloneJob?.status === "RUNNING";
 
     // Tabs actually offered for this server type / permission set — shared by the desktop
     // strip and the phone picker so the two can never drift.
@@ -370,6 +399,7 @@ export default function ServerDetailPage() {
                             .filter(
                                 (action): action is Exclude<ServerActionKind, "duplicate"> => action !== "duplicate",
                             )
+                            .filter((action) => !(copying && (action === "start" || action === "restart")))
                             .map((action) => {
                                 const {icon, label, variant} = HEADER_ACTION_BUTTONS[action];
                                 return (
@@ -488,6 +518,36 @@ export default function ServerDetailPage() {
                             Restart Now
                         </button>
                     )}
+                </div>
+            )}
+
+            {/* Clone data-copy progress / failure */}
+            {cloneJob?.status === "RUNNING" && (
+                <div className="mx-5 mt-4 rounded border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                            Copying data… {cloneJob.percent}%
+                            {cloneJob.bytes_transferred > 0 && ` · ${fmtBytes(cloneJob.bytes_transferred)}`}
+                        </span>
+                        <span className="font-mono text-xs tracking-wider uppercase">Background job</span>
+                    </div>
+                    <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-border">
+                        <div
+                            className="h-full rounded-full bg-accent transition-[width]"
+                            style={{width: `${Math.min(100, Math.max(0, cloneJob.percent))}%`}}
+                        />
+                    </div>
+                </div>
+            )}
+            {cloneJob?.status === "FAILED" && (
+                <div className="mx-5 mt-4 flex items-center justify-between rounded border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
+                    <span>Data copy failed{cloneJob.error ? `: ${cloneJob.error}` : ""}</span>
+                    <button
+                        onClick={() => void retryClone()}
+                        className="ml-4 shrink-0 font-heading text-xs font-bold tracking-wider uppercase underline hover:no-underline"
+                    >
+                        Retry
+                    </button>
                 </div>
             )}
 

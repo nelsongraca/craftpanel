@@ -320,5 +320,55 @@ describe("NewServerPage", () => {
         });
         // The network is unchanged from the source, so it is left for the backend to inherit.
         expect(vi.mocked(cloneServer).mock.calls[0][0].body?.network_id).toBeUndefined();
+        // Whole-disk copy is the default selection for a clone.
+        expect(vi.mocked(cloneServer).mock.calls[0][0].body?.data_copy).toEqual({
+            mode: "all",
+            include: [],
+            exclude: [],
+        });
+    });
+
+    it("submits a custom data_copy selection in clone mode", async () => {
+        nav.params = new URLSearchParams("clone=srv-1");
+        vi.mocked(getServer).mockResolvedValue({
+            data: {
+                id: "srv-1",
+                server_type: "PAPER",
+                mc_version: "1.21.5",
+                itzg_image_tag: "1.21.5",
+                node_id: "node-1",
+                memory_mb: 2048,
+                cpu_limit_millicores: 0,
+                display_name: "Survival World",
+                description: null,
+                custom_server_jar: null,
+                container_listen_port: 25565,
+                container_protocol: "TCP",
+                disable_healthcheck: false,
+                force_redownload: false,
+            } as unknown as ServerResponse,
+            error: undefined,
+        });
+        vi.mocked(cloneServer).mockResolvedValue({
+            data: {id: "new-srv"} as ServerResponse,
+            error: undefined,
+        });
+
+        await renderWith({nodes: [node({id: "node-1"})]});
+
+        const user = userEvent.setup();
+        await user.type(screen.getByPlaceholderText("survival-1"), "survival-custom");
+        await selectComboboxOption(user, document.getElementById("data-mode")!, "Custom selection");
+        await user.type(document.getElementById("data-include")!, "world/{enter}plugins/**");
+        await user.type(document.getElementById("data-exclude")!, "*.log");
+        await user.click(screen.getByRole("button", {name: "Clone Server"}));
+
+        await waitFor(() => {
+            expect(vi.mocked(cloneServer).mock.calls[0][0].body?.data_copy).toEqual({
+                mode: "custom",
+                include: ["world/", "plugins/**"],
+                exclude: ["*.log"],
+            });
+        });
     });
 });
