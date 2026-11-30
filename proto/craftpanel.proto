@@ -599,6 +599,14 @@ message StartRsyncCommand {
   // False = initial pass (server still running).
   // True  = final delta pass (server stopped, minimise downtime window).
   bool   is_final_pass = 7;
+  // rsync include/exclude filter rules, applied in order before the source operand.
+  // Empty for a migration; populated for a clone data copy (an include list is an allowlist).
+  repeated string include_patterns = 8;
+  repeated string exclude_patterns = 9;
+  // Read from this server's data dir instead of `server_id`. Empty = use `server_id`
+  // (migration behaviour). A clone sets this to the source server while `server_id` is
+  // the newly provisioned target.
+  string source_server_id = 10;
 }
 
 message SendRconCommand {

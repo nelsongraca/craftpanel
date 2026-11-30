@@ -14,7 +14,8 @@ class MigrationHandler(private val config: AgentConfig, private val containerMan
     private val log = LoggerFactory.getLogger(MigrationHandler::class.java)
 
     suspend fun handlePrepareRsyncReceive(cmd: PrepareRsyncReceiveCommand, out: AgentOutbound) {
-        val destPath = serverDataRoot(config.dataBasePath, cmd.serverId).toString()
+        // Docker resolves bind sources on the host, not inside this container — use the host path.
+        val destPath = serverDataRoot(config.hostDataBasePath, cmd.serverId).toString()
         log.info("Migration ${cmd.migrationId}: preparing rsync receiver on port ${cmd.port} → $destPath")
         val rsyncImage = cmd.rsyncImage.ifEmpty { "alpine:latest" }
         withContext(Dispatchers.IO) { containerManager.pullImage(rsyncImage) }
@@ -45,7 +46,10 @@ class MigrationHandler(private val config: AgentConfig, private val containerMan
     }
 
     suspend fun handleStartRsync(cmd: StartRsyncCommand, out: AgentOutbound) {
-        val sourcePath = serverDataRoot(config.dataBasePath, cmd.serverId).toString()
+        // A clone reads the source server's data dir while `server_id` is the new target.
+        val dataServerId = cmd.sourceServerId.ifEmpty { cmd.serverId }
+        // Docker resolves bind sources on the host, not inside this container — use the host path.
+        val sourcePath = serverDataRoot(config.hostDataBasePath, dataServerId).toString()
         log.info("Migration ${cmd.migrationId}: starting rsync transfer (final=${cmd.isFinalPass})")
         val rsyncImage = cmd.rsyncImage.ifEmpty { "alpine:latest" }
         withContext(Dispatchers.IO) { containerManager.pullImage(rsyncImage) }
@@ -59,6 +63,8 @@ class MigrationHandler(private val config: AgentConfig, private val containerMan
                     password = cmd.rsyncPassword,
                     isFinalPass = cmd.isFinalPass,
                     rsyncImage = rsyncImage,
+                    includePatterns = cmd.includePatternsList,
+                    excludePatterns = cmd.excludePatternsList,
                     onProgress = { bytes, total, pct, phase ->
                         out.trySend {
                             rsyncProgress = rsyncProgressUpdate {

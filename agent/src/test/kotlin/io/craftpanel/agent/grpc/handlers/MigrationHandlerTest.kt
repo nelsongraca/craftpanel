@@ -93,7 +93,7 @@ class MigrationHandlerTest :
             val containers = mockk<ContainerManager>(relaxed = true)
             val migrator = mockk<RsyncMigrator>()
             every {
-                migrator.runTransfer(any(), any(), any(), any(), any(), any(), any(), any())
+                migrator.runTransfer(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
             } answers {
                 lastArg<(Long, Long, Int, String) -> Unit>()(10, 100, 10, "sending")
                 false
@@ -127,7 +127,7 @@ class MigrationHandlerTest :
         test("start rsync reports transfer exceptions") {
             val containers = mockk<ContainerManager>(relaxed = true)
             val migrator = mockk<RsyncMigrator>()
-            every { migrator.runTransfer(any(), any(), any(), any(), any(), any(), any(), any()) } throws
+            every { migrator.runTransfer(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws
                 IllegalStateException("transfer failed")
             val (channel, out) = outbound()
 
@@ -142,6 +142,41 @@ class MigrationHandlerTest :
             }
 
             channel.tryReceive().getOrThrow().rsyncComplete.errorMessage shouldBe "transfer failed"
+        }
+
+        test("start rsync reads the source server dir and forwards filter patterns") {
+            val containers = mockk<ContainerManager>(relaxed = true)
+            val migrator = mockk<RsyncMigrator>()
+            val sourcePath = slot<String>()
+            every {
+                migrator.runTransfer(
+                    any(), capture(sourcePath), any(), any(), any(), any(), any(), any(), any(), any()
+                )
+            } returns true
+            val (_, out) = outbound()
+
+            runBlocking {
+                MigrationHandler(config, containers, migrator).handleStartRsync(
+                    startRsyncCommand {
+                        migrationId = "clone-1"
+                        serverId = "target-1"
+                        sourceServerId = "source-1"
+                        destinationIp = "127.0.0.1"
+                        destinationPort = 873
+                        includePatterns.addAll(listOf("*/", "world/"))
+                        excludePatterns.add("*.log")
+                    },
+                    out
+                )
+            }
+
+            sourcePath.captured shouldBe serverDataRoot(config.dataBasePath, "source-1").toString()
+            verify {
+                migrator.runTransfer(
+                    "clone-1", any(), "127.0.0.1", 873, any(), false, any(),
+                    listOf("*/", "world/"), listOf("*.log"), any()
+                )
+            }
         }
 
         test("send RCON delegates to the container manager") {
