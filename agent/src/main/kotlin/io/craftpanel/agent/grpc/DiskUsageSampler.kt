@@ -1,0 +1,131 @@
+package io.craftpanel.agent.grpc
+
+import com.google.protobuf.timestamp
+import io.craftpanel.agent.config.AgentConfig
+import io.craftpanel.agent.desired.DesiredStateStore
+import io.craftpanel.agent.grpc.handlers.serverDataRoot
+import io.craftpanel.agent.runtime.OutboundSink
+import io.craftpanel.proto.ServerDesiredState
+import io.craftpanel.proto.ServerDiskUsageUpdate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import org.slf4j.LoggerFactory
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * Slow-cadence owner of per-server data directory size.
+ *
+ * Sizing a directory means walking its metadata once, which is real I/O on the node, so this runs
+ * far slower than [MetricsPump] and is deliberately serialised: every [TICK] it measures at most
+ * **one** server — the one whose last sample is oldest — so a node with many servers spreads the
+ * work instead of bursting. Running servers matter more (their world grows), so they are re-measured
+ * hourly; stopped servers' data only changes through uploads or backups, so they get six hours.
+ *
+ * Gated on connectivity like the metrics pump: a sample taken while the control stream is down could
+ * only be dropped, and the walk cost is not worth paying for that. The value master has is therefore
+ * always a little stale — `recorded_at` travels with it so the UI can say how stale.
+ */
+class DiskUsageSampler(private val store: DesiredStateStore, private val config: AgentConfig, private val out: OutboundSink, private val clock: () -> Long = System::currentTimeMillis) {
+
+    private val log = LoggerFactory.getLogger(DiskUsageSampler::class.java)
+
+    /** Wall-clock millis of the last sample attempt per server. Kept in memory: a restart re-measures. */
+    private val lastSampleMillis = ConcurrentHashMap<String, Long>()
+
+    suspend fun run() {
+        while (true) {
+            out.connected.first { it }
+            log.info("Disk usage sampling resumed")
+            while (out.connected.value) {
+                runCatching { tick() }
+                    .onFailure { e ->
+                        if (e is CancellationException) throw e
+                        log.warn("Disk usage sample failed — keeping the loop alive", e)
+                    }
+                delay(TICK)
+            }
+            log.info("Disk usage sampling paused — agent disconnected")
+        }
+    }
+
+    /**
+     * Measures the stalest due server, if any. Internal so tests can drive a single sample instead of
+     * waiting out [TICK]. Returns the server whose size was sampled and emitted.
+     */
+    internal suspend fun tick(): String? {
+        val now = clock()
+        val candidates = store.all()
+            .filter { it.desired != ServerDesiredState.Desired.DESIRED_UNSPECIFIED }
+        // Drop bookkeeping for servers master no longer assigns to this node.
+        val known = candidates.mapTo(HashSet()) { it.serverId }
+        lastSampleMillis.keys.toList()
+            .filter { it !in known }
+            .forEach { lastSampleMillis.remove(it) }
+
+        val next = candidates
+            .filter { isDue(it.serverId, it.desired, now) }
+            .minByOrNull { lastSampleMillis[it.serverId] ?: 0L }
+            ?: return null
+
+        // Recorded before the walk: a walk that outlives the tick interval must not be re-picked and
+        // must not run concurrently with itself.
+        lastSampleMillis[next.serverId] = now
+
+        val dir = runCatching { serverDataRoot(config.hostDataBasePath, next.serverId) }
+            .getOrElse { e ->
+                log.debug("No data directory for server {}: {}", next.serverId, e.message)
+                return null
+            }
+        val bytes = withContext(Dispatchers.IO) {
+            val job = coroutineContext[Job]
+            DirectoryUsage.apparentBytes(dir) { job?.isActive == false }
+        } ?: return null
+
+        out.sendTelemetry {
+            diskUsage = ServerDiskUsageUpdate.newBuilder()
+                .setServerId(next.serverId)
+                .setUsedBytes(bytes)
+                .setRecordedAt(
+                    timestamp {
+                        val now = Instant.now()
+                        seconds = now.epochSecond
+                        nanos = now.nano
+                    }
+                )
+                .build()
+        }
+        log.debug("Sampled disk usage for server {}: {} bytes", next.serverId, bytes)
+        return next.serverId
+    }
+
+    private fun isDue(serverId: String, desired: ServerDesiredState.Desired, now: Long): Boolean {
+        val interval = intervalFor(desired)
+        val last = lastSampleMillis[serverId] ?: return true
+        return now - last >= interval.inWholeMilliseconds
+    }
+
+    private fun intervalFor(desired: ServerDesiredState.Desired): Duration = when (desired) {
+        ServerDesiredState.Desired.RUNNING -> RUNNING_INTERVAL
+        else -> STOPPED_INTERVAL
+    }
+
+    companion object {
+
+        /** One opportunity per minute; each opportunity samples at most one server. */
+        val TICK: Duration = 1.minutes
+
+        /** A running world changes constantly. */
+        val RUNNING_INTERVAL: Duration = 1.hours
+
+        /** A stopped server's data only moves through uploads, edits, and backups. */
+        val STOPPED_INTERVAL: Duration = 6.hours
+    }
+}

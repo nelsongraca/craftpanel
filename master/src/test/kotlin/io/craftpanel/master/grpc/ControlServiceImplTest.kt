@@ -41,6 +41,7 @@ class ControlServiceImplTest :
         val containerMetricsHandler = ContainerMetricsHandler(agentEvents)
         val serverStatusHandler = ServerStatusHandler(agentEvents)
         val playerUpdateHandler = PlayerUpdateHandler(agentEvents)
+        val serverDiskUsageHandler = ServerDiskUsageHandler(agentEvents)
         val backupHandler = BackupHandler(agentEvents)
         val migrationHandler = MigrationHandler(agentEvents)
         val dataOpResponseHandler = DataOpResponseHandler(dataOpContext)
@@ -55,6 +56,7 @@ class ControlServiceImplTest :
             containerMetricsHandler = containerMetricsHandler,
             serverStatusHandler = serverStatusHandler,
             playerUpdateHandler = playerUpdateHandler,
+            serverDiskUsageHandler = serverDiskUsageHandler,
             backupHandler = backupHandler,
             migrationHandler = migrationHandler,
             dataOpResponseHandler = dataOpResponseHandler,

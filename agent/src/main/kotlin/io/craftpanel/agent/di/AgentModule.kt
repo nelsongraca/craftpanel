@@ -14,6 +14,7 @@ import io.craftpanel.agent.grpc.AgentOutbound
 import io.craftpanel.agent.grpc.BulkDataClient
 import io.craftpanel.agent.grpc.CommandDispatcher
 import io.craftpanel.agent.grpc.ControlStreamHandler
+import io.craftpanel.agent.grpc.DiskUsageSampler
 import io.craftpanel.agent.grpc.MetricsPump
 import io.craftpanel.agent.grpc.NodeAuthenticator
 import io.craftpanel.agent.grpc.NodeIdentity
@@ -148,6 +149,13 @@ val agentModule = module {
     }
     single { RuntimeSettingsHandler(get()) }
     single {
+        DiskUsageSampler(
+            store = get(),
+            config = get(),
+            out = get()
+        )
+    }
+    single {
         ImageRefresher(
             containerManager = get(),
             managedImages = get<ConvergenceLoop>()::managedImages,
@@ -163,6 +171,7 @@ val agentModule = module {
             scope = get(named(RUNTIME_SCOPE)),
             loop = get(),
             metricsPump = get(),
+            diskUsageSampler = get(),
             eventWatcher = get(),
             gate = get(),
             settingsStore = get(),

@@ -135,6 +135,8 @@ The `itzg_image_tag` field refers to the [itzg/minecraft-server](https://hub.doc
     "Notch",
     "jeb_"
   ],
+  "disk_used_bytes": 5368709120,
+  "disk_used_at": "2026-05-04T09:41:00Z",
   "is_migrating": false,
   "restart_pending": false,
   "disabled": false,
@@ -147,6 +149,9 @@ The `itzg_image_tag` field refers to the [itzg/minecraft-server](https://hub.doc
 ```
 
 `is_migrating` is derived — `true` when an active `migrations` record exists for this server.
+
+`disk_used_bytes` / `disk_used_at` are the agent's latest sample of the server's data directory size (apparent bytes, `du -sb` semantics). The sample is taken slowly and off the request path, so the
+value can be up to an hour old while the server runs and six hours old while it is stopped — surface `disk_used_at` next to the number. Both are `null` until the first sample.
 
 ---
 

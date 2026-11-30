@@ -51,6 +51,9 @@ data class ServerView(
     val lastPlayerCount: Int?,
     val lastPlayerNames: String?,
     val lastPlayerUpdate: String?,
+    // Apparent data-directory size (`du -sb` semantics); null until the agent's first slow sample.
+    val diskUsedBytes: Long? = null,
+    val diskUsedAt: String? = null,
     val lastSeenAt: String?,
     val createdAt: String,
     val updatedAt: String

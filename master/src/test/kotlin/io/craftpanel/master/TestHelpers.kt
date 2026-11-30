@@ -24,12 +24,10 @@ import io.craftpanel.master.service.repo.impl.SettingsRepositoryImpl
 import kotlinx.coroutines.flow.MutableSharedFlow
 import java.util.concurrent.ConcurrentHashMap
 
-fun createTestPortAllocator(
-    portRepository: PortRepository = PortRepositoryImpl(),
-    nodeRepository: NodeRepository = NodeRepositoryImpl()
-): PortAllocator = PortAllocator(nodeRepository, portRepository)
+fun createTestPortAllocator(portRepository: PortRepository = PortRepositoryImpl(), nodeRepository: NodeRepository = NodeRepositoryImpl()): PortAllocator = PortAllocator(nodeRepository, portRepository)
 
-fun createTestNodeRegistrationService(nodeConfig: NodeConfig = NodeConfig("test-token"), nodeRepository: NodeRepository = NodeRepositoryImpl()): NodeRegistrationService = NodeRegistrationService(nodeConfig, nodeRepository)
+fun createTestNodeRegistrationService(nodeConfig: NodeConfig = NodeConfig("test-token"), nodeRepository: NodeRepository = NodeRepositoryImpl()): NodeRegistrationService =
+    NodeRegistrationService(nodeConfig, nodeRepository)
 
 fun createTestAgentDataOps(
     dataOpContext: DataOpContext = DataOpContext(ConcurrentHashMap(), ConcurrentHashMap()),
@@ -55,6 +53,7 @@ fun createTestControlServiceImpl(
     val containerMetricsHandler = ContainerMetricsHandler(agentEvents)
     val serverStatusHandler = ServerStatusHandler(agentEvents)
     val playerUpdateHandler = PlayerUpdateHandler(agentEvents)
+    val serverDiskUsageHandler = ServerDiskUsageHandler(agentEvents)
     val backupHandler = BackupHandler(agentEvents)
     val migrationHandler = MigrationHandler(agentEvents)
     val dataOpResponseHandler = DataOpResponseHandler(dataOpContext)
@@ -68,6 +67,7 @@ fun createTestControlServiceImpl(
         containerMetricsHandler = containerMetricsHandler,
         serverStatusHandler = serverStatusHandler,
         playerUpdateHandler = playerUpdateHandler,
+        serverDiskUsageHandler = serverDiskUsageHandler,
         backupHandler = backupHandler,
         migrationHandler = migrationHandler,
         dataOpResponseHandler = dataOpResponseHandler,

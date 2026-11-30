@@ -77,4 +77,10 @@ sealed class AgentEvent {
     ) : AgentEvent()
 
     data class PlayerUpdateEvent(val serverId: String, val playerCount: Int, val playerNames: List<String>, val recordedAt: Instant) : AgentEvent()
+
+    /**
+     * Apparent size of a server's data directory, sampled slowly by the agent. Latest-value only —
+     * persisted onto the server row, not into a time series.
+     */
+    data class ServerDiskUsageEvent(val serverId: String, val usedBytes: Long, val recordedAt: Instant) : AgentEvent()
 }

@@ -12,6 +12,7 @@ import io.craftpanel.master.service.repo.impl.AlertRepositoryImpl
 import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
@@ -318,6 +319,54 @@ class NodeObserverTest :
                 row[ContainerMetrics.heapUsedBytes] shouldBe null
                 row[ContainerMetrics.heapMaxBytes] shouldBe null
                 row[ContainerMetrics.nonHeapUsedBytes] shouldBe null
+                job.cancel()
+            }
+        }
+        // ── Data-directory size persistence ─────────────────────────────────
+
+        test("persists the sampled data size and when it was taken") {
+            runTest {
+                val events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 16)
+                val job = observer(events).start(this)
+                delay(50.milliseconds)
+
+                events.emit(
+                    AgentEvent.ServerDiskUsageEvent(
+                        serverId = serverId.toString(),
+                        usedBytes = 5_000_000,
+                        recordedAt = kotlin.time.Clock.System.now()
+                    )
+                )
+                delay(50.milliseconds)
+
+                val row = transaction {
+                    Servers.selectAll()
+                        .where { Servers.id eq serverId }
+                        .first()
+                }
+                row[Servers.diskUsedBytes] shouldBe 5_000_000
+                row[Servers.diskUsedAt] shouldNotBe null
+                job.cancel()
+            }
+        }
+
+        test("keeps the previous sample when the agent reports a negative size") {
+            runTest {
+                val events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 16)
+                val job = observer(events).start(this)
+                delay(50.milliseconds)
+
+                events.emit(AgentEvent.ServerDiskUsageEvent(serverId.toString(), 1_000, kotlin.time.Clock.System.now()))
+                delay(50.milliseconds)
+                events.emit(AgentEvent.ServerDiskUsageEvent(serverId.toString(), -1, kotlin.time.Clock.System.now()))
+                delay(50.milliseconds)
+
+                val row = transaction {
+                    Servers.selectAll()
+                        .where { Servers.id eq serverId }
+                        .first()
+                }
+                row[Servers.diskUsedBytes] shouldBe 1_000
                 job.cancel()
             }
         }

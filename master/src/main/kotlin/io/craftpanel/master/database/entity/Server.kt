@@ -59,6 +59,8 @@ class Server(id: EntityID<Uuid>) : UuidEntity(id) {
     var lastPlayerCount by Servers.lastPlayerCount
     var lastPlayerNames by Servers.lastPlayerNames
     var lastPlayerUpdate by Servers.lastPlayerUpdate
+    var diskUsedBytes by Servers.diskUsedBytes
+    var diskUsedAt by Servers.diskUsedAt
     var lastSeenAt by Servers.lastSeenAt
     var createdAt by Servers.createdAt
     var updatedAt by Servers.updatedAt
@@ -120,6 +122,8 @@ class Server(id: EntityID<Uuid>) : UuidEntity(id) {
         lastPlayerCount = lastPlayerCount,
         lastPlayerNames = lastPlayerNames,
         lastPlayerUpdate = lastPlayerUpdate?.toUtcString(),
+        diskUsedBytes = diskUsedBytes,
+        diskUsedAt = diskUsedAt?.toUtcString(),
         lastSeenAt = lastSeenAt?.toUtcString(),
         createdAt = createdAt.toUtcString(),
         updatedAt = updatedAt.toUtcString()

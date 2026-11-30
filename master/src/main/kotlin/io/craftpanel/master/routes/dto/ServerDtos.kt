@@ -39,6 +39,10 @@ data class ServerResponse(
     @SerialName("expires_at") val expiresAt: String?,
     @SerialName("last_player_count") val lastPlayerCount: Int?,
     @SerialName("last_player_names") val lastPlayerNames: List<String>?,
+    // Apparent data-directory size (`du -sb` semantics) and when the agent measured it. Both null
+    // until the first slow sample; `disk_used_at` may be hours old by design.
+    @SerialName("disk_used_bytes") val diskUsedBytes: Long? = null,
+    @SerialName("disk_used_at") val diskUsedAt: String? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
     @SerialName("custom_server_jar") val customServerJar: String? = null,
@@ -163,6 +167,8 @@ internal fun ServerView.toResponse(serverHostnames: ServerHostnames, isMigrating
         lastPlayerCount = lastPlayerCount,
         lastPlayerNames = lastPlayerNames?.split(",")
             ?.filter { it.isNotBlank() },
+        diskUsedBytes = diskUsedBytes,
+        diskUsedAt = diskUsedAt,
         createdAt = createdAt,
         updatedAt = updatedAt,
         customServerJar = customServerJar,

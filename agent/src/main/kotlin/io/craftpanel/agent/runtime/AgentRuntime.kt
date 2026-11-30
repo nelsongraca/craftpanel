@@ -4,6 +4,7 @@ import io.craftpanel.agent.config.RuntimeSettingsStore
 import io.craftpanel.agent.desired.ConvergenceLoop
 import io.craftpanel.agent.docker.ContainerEventWatcher
 import io.craftpanel.agent.docker.WatcherGate
+import io.craftpanel.agent.grpc.DiskUsageSampler
 import io.craftpanel.agent.grpc.MetricsPump
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -24,6 +25,7 @@ class AgentRuntime(
     private val scope: CoroutineScope,
     private val loop: ConvergenceLoop,
     private val metricsPump: MetricsPump,
+    private val diskUsageSampler: DiskUsageSampler,
     private val eventWatcher: ContainerEventWatcher,
     private val gate: WatcherGate,
     private val settingsStore: RuntimeSettingsStore,
@@ -35,6 +37,9 @@ class AgentRuntime(
     fun start() {
         // Periodic metrics loop. It waits on connectivity internally, so it survives outages.
         scope.launch { metricsPump.run() }
+
+        // Slow per-server data-directory sizing: one server per tick, gated on connectivity.
+        scope.launch { diskUsageSampler.run() }
 
         // Backstop: periodically re-converge servers with intent that are not running. Catches
         // deaths the Docker event stream never delivered (agent/Docker daemon restart, dropped

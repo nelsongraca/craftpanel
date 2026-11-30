@@ -53,6 +53,8 @@ class NodeObserver(
 
                     is AgentEvent.PlayerUpdateEvent -> persistPlayerUpdate(event)
 
+                    is AgentEvent.ServerDiskUsageEvent -> persistDiskUsage(event)
+
                     is AgentEvent.BackupCompleteEvent -> persistBackupComplete(event)
 
                     else -> {
@@ -150,6 +152,21 @@ class NodeObserver(
             e.lastPlayerCount = event.playerCount
             e.lastPlayerNames = namesString
             e.lastPlayerUpdate = now.toLocalDateTime(TimeZone.UTC)
+        }
+    }
+
+    /**
+     * Latest-value only, so a slow sample cadence never grows a table: the server row carries both
+     * the size and when it was taken, and the UI shows the age rather than pretending it is live.
+     */
+    private fun persistDiskUsage(event: AgentEvent.ServerDiskUsageEvent) {
+        val serverId = parseUuid(event.serverId) ?: return
+        if (event.usedBytes < 0) return
+
+        transaction {
+            val e = Server.findById(serverId) ?: return@transaction
+            e.diskUsedBytes = event.usedBytes
+            e.diskUsedAt = event.recordedAt.toLocalDateTime(TimeZone.UTC)
         }
     }
 

@@ -171,7 +171,13 @@ class DashboardEventFilter(
             )
         }
 
-        is AgentEvent.RsyncReadyEvent, is AgentEvent.RsyncProgressEvent, is AgentEvent.RsyncCompleteEvent -> null
+        // Rsync and slow-cadence disk samples have no WS frame of their own: the first is progress
+        // for a page nobody watches live, the second is a latest value carried on the server row
+        // (and therefore on the next REST fetch) rather than a stream.
+        is AgentEvent.RsyncReadyEvent,
+        is AgentEvent.RsyncProgressEvent,
+        is AgentEvent.RsyncCompleteEvent,
+        is AgentEvent.ServerDiskUsageEvent -> null
 
         is AgentEvent.CloneProgressEvent -> {
             val sid = runCatching { Uuid.parse(event.serverId) }.getOrNull() ?: return null

@@ -321,6 +321,10 @@ message AgentMessage {
     // Batch upload outcome — one result per file received, plus a transfer-level error
     // if the stream itself failed.
     UploadFilesResponse upload_files_response = 25;
+
+    // Slow-cadence per-server data directory size (apparent bytes). One message per server
+    // measured; omitted while disconnected.
+    ServerDiskUsageUpdate disk_usage = 26;
   }
 }
 
@@ -890,6 +894,17 @@ message JvmStats {
   int64 heap_used_bytes = 1;
   int64 heap_max_bytes = 2;
   int64 non_heap_used_bytes = 3;
+}
+
+// Apparent size of a server's data directory (sum of regular file lengths, symlinks not
+// followed, hardlinks counted once) — the same number `du -sb` reports. Deliberately not
+// `st_blocks`: the JDK exposes no block count without native code or shelling out, and
+// apparent size is the only filesystem-independent figure. Sampled slowly by the agent
+// (one server at a time), so the value can be stale — `recorded_at` says how stale.
+message ServerDiskUsageUpdate {
+  string server_id = 1;
+  int64 used_bytes = 2;
+  google.protobuf.Timestamp recorded_at = 3;
 }
 
 message ServerStatusUpdate {

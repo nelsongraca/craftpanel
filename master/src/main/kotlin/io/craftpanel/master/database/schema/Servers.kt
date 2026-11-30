@@ -95,6 +95,11 @@ object Servers : UuidTable("servers") {
     val lastPlayerCount = integer("last_player_count").nullable()
     val lastPlayerNames = varchar("last_player_names", 1000).nullable()
     val lastPlayerUpdate = datetime("last_player_update").nullable()
+
+    // Apparent size of the data directory (`du -sb` semantics), sampled slowly by the agent.
+    // Latest-value only — nullable until the first sample lands.
+    val diskUsedBytes = long("disk_used_bytes").nullable()
+    val diskUsedAt = datetime("disk_used_at").nullable()
     val lastSeenAt = datetime("last_seen_at").nullable()
     val createdAt = datetime("created_at").defaultExpression(CurrentDateTime)
     val updatedAt = datetime("updated_at").defaultExpression(CurrentDateTime)

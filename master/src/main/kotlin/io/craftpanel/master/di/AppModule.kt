@@ -93,6 +93,7 @@ val appModule = module {
     single { ContainerMetricsHandler(get()) }
     single { ServerStatusHandler(get()) }
     single { PlayerUpdateHandler(get()) }
+    single { ServerDiskUsageHandler(get()) }
     single { BackupHandler(get()) }
     single { MigrationHandler(get()) }
     single { DataOpResponseHandler(get()) }
@@ -108,6 +109,7 @@ val appModule = module {
             containerMetricsHandler = get(),
             serverStatusHandler = get(),
             playerUpdateHandler = get(),
+            serverDiskUsageHandler = get(),
             backupHandler = get(),
             migrationHandler = get(),
             dataOpResponseHandler = get(),

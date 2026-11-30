@@ -128,6 +128,35 @@ describe("LiveMetricsStatCards", () => {
         );
         expect(screen.getByText("JVM heap unavailable")).toBeInTheDocument();
     });
+
+    it("renders Data Size with the sampled size and its age", () => {
+        render(
+            <LiveMetricsStatCards
+                liveMetrics={null}
+                livePlayers={null}
+                server={makeServer({disk_used_bytes: 4 * 1024 * 1024, disk_used_at: "2026-09-07T00:00:00Z"})}
+                node={makeNode()}
+            />,
+        );
+        expect(screen.getByText("Data Size")).toBeInTheDocument();
+        // fmtBytes mock: 4194304 / 1024 → "4096 KB"
+        expect(screen.getByText("4096 KB")).toBeInTheDocument();
+        expect(screen.getByText("as of 2h ago")).toBeInTheDocument();
+    });
+
+    it("shows Data Size as awaiting data before the first sample", () => {
+        render(
+            <LiveMetricsStatCards
+                liveMetrics={null}
+                // Players present so "awaiting data" is unambiguous to the Data Size card.
+                livePlayers={{count: 0, list: []}}
+                server={makeServer({disk_used_bytes: null, disk_used_at: null})}
+                node={makeNode()}
+            />,
+        );
+        expect(screen.getByText("Data Size")).toBeInTheDocument();
+        expect(screen.getByText("awaiting data")).toBeInTheDocument();
+    });
 });
 
 describe("LiveMetricsCard", () => {

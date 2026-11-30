@@ -23,7 +23,7 @@ function cpuColorOf(liveMetrics: LiveMetrics | null): string {
     return "text-text-primary";
 }
 
-/** Full-width summary strip: the four at-a-glance stat cards. */
+/** Full-width summary strip: the at-a-glance stat cards. */
 export function LiveMetricsStatCards({
     liveMetrics,
     livePlayers,
@@ -39,7 +39,7 @@ export function LiveMetricsStatCards({
     const cpuColor = cpuColorOf(liveMetrics);
 
     return (
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-3 xl:grid-cols-6">
             <StatCard label="Players Online">
                 {livePlayers ? (
                     <>
@@ -77,6 +77,24 @@ export function LiveMetricsStatCards({
                     <>
                         <p className="font-mono text-[length:var(--fs-stat)] leading-none text-text-muted">{"-"}%</p>
                         <p className="font-mono text-xs text-text-muted">{fmtCpuLimit(server.cpu_limit_millicores)}</p>
+                    </>
+                )}
+            </StatCard>
+
+            <StatCard label="Data Size">
+                {server.disk_used_bytes != null ? (
+                    <>
+                        <p className="font-mono text-[length:var(--fs-stat)] leading-none text-text-primary">
+                            {fmtBytes(server.disk_used_bytes)}
+                        </p>
+                        <p className="text-xs text-text-muted">
+                            {server.disk_used_at ? `as of ${timeAgo(server.disk_used_at)}` : "apparent size"}
+                        </p>
+                    </>
+                ) : (
+                    <>
+                        <p className="font-mono text-[length:var(--fs-stat)] leading-none text-text-muted">{"-"}</p>
+                        <p className="text-xs text-text-muted">awaiting data</p>
                     </>
                 )}
             </StatCard>

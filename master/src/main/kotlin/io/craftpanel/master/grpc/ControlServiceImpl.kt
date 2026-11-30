@@ -3,7 +3,6 @@ package io.craftpanel.master.grpc
 import io.craftpanel.master.domain.*
 import io.craftpanel.master.grpc.handlers.*
 import io.craftpanel.master.service.AgentRuntimeSettingsService
-import io.craftpanel.master.service.NodeMetadata as NodeMetadataDto
 import io.craftpanel.master.service.NodeNotActiveException
 import io.craftpanel.master.service.NodeRegistrationService
 import io.craftpanel.master.service.NodeStateReconciler
@@ -20,6 +19,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import io.craftpanel.master.service.NodeMetadata as NodeMetadataDto
 
 class ControlServiceImpl(
     private val nodeStateReconciler: NodeStateReconciler,
@@ -34,6 +34,7 @@ class ControlServiceImpl(
     private val containerMetricsHandler: ContainerMetricsHandler,
     private val serverStatusHandler: ServerStatusHandler,
     private val playerUpdateHandler: PlayerUpdateHandler,
+    private val serverDiskUsageHandler: ServerDiskUsageHandler,
     private val backupHandler: BackupHandler,
     private val migrationHandler: MigrationHandler,
     private val dataOpResponseHandler: DataOpResponseHandler,
@@ -60,9 +61,9 @@ class ControlServiceImpl(
         val identified = nodeRegistrationService.identify(request.nodeKey, request.metadata.toDto())
         return identifyNodeResponse {
             status = when (identified.status) {
-                NodeStatus.ACTIVE  -> IdentifyNodeResponse.IdentifyStatus.ACTIVE
+                NodeStatus.ACTIVE -> IdentifyNodeResponse.IdentifyStatus.ACTIVE
                 NodeStatus.PENDING -> IdentifyNodeResponse.IdentifyStatus.PENDING
-                else               -> IdentifyNodeResponse.IdentifyStatus.REJECTED
+                else -> IdentifyNodeResponse.IdentifyStatus.REJECTED
             }
             nodeId = identified.nodeId?.toString() ?: ""
             runtimeSettings = agentRuntimeSettingsService.snapshot()
@@ -97,8 +98,7 @@ class ControlServiceImpl(
                         log.error("Node ${msg.nodeId}: control-stream message handling failed (${msg.payloadCase})", e)
                     }
             }
-        }
-        finally {
+        } finally {
             watchdogJob.cancel()
             connectedNodeId.get()
                 ?.let { teardown(it, outChannel, watchdogFired.get()) }
@@ -123,8 +123,7 @@ class ControlServiceImpl(
     private fun authenticate(nodeId: String, outChannel: SendChannel<MasterMessage>) {
         try {
             nodeRegistrationService.requireActive(Uuid.parse(nodeId))
-        }
-        catch (e: NodeNotActiveException) {
+        } catch (e: NodeNotActiveException) {
             throw StatusException(Status.PERMISSION_DENIED.withDescription(e.message))
         }
         registry.register(nodeId, outChannel)
@@ -132,35 +131,37 @@ class ControlServiceImpl(
 
     private suspend fun dispatch(msg: AgentMessage, lastMetricsAt: AtomicReference<Instant>, lastEmittedHealth: AtomicReference<NodeHealth?>) {
         when {
-            msg.hasNodeState()        -> {
+            msg.hasNodeState() -> {
                 nodeStateHandler.handle(msg, msg.nodeId)
                 routerStatusHandler.handleSnapshot(msg.nodeState, msg.nodeId)
                 registry.rebuildSymlinks(msg.nodeId)
             }
 
-            msg.hasRouterStatus()     -> routerStatusHandler.handle(msg, msg.nodeId)
+            msg.hasRouterStatus() -> routerStatusHandler.handle(msg, msg.nodeId)
 
-            msg.hasNodeMetrics()      -> nodeMetricsHandler.handle(msg, msg.nodeId, lastMetricsAt, lastEmittedHealth)
+            msg.hasNodeMetrics() -> nodeMetricsHandler.handle(msg, msg.nodeId, lastMetricsAt, lastEmittedHealth)
 
             msg.hasContainerMetrics() -> containerMetricsHandler.handle(msg)
 
-            msg.hasServerStatus()     -> serverStatusHandler.handle(msg)
+            msg.hasServerStatus() -> serverStatusHandler.handle(msg)
 
-            msg.hasPlayerUpdate()     -> playerUpdateHandler.handle(msg)
+            msg.hasPlayerUpdate() -> playerUpdateHandler.handle(msg)
 
-            msg.hasBackupProgress()   -> backupHandler.handleBackupProgress(msg)
+            msg.hasDiskUsage() -> serverDiskUsageHandler.handle(msg)
 
-            msg.hasBackupComplete()   -> backupHandler.handleBackupComplete(msg)
+            msg.hasBackupProgress() -> backupHandler.handleBackupProgress(msg)
 
-            msg.hasRsyncReady()       -> migrationHandler.handleRsyncReady(msg)
+            msg.hasBackupComplete() -> backupHandler.handleBackupComplete(msg)
 
-            msg.hasRsyncProgress()    -> migrationHandler.handleRsyncProgress(msg)
+            msg.hasRsyncReady() -> migrationHandler.handleRsyncReady(msg)
 
-            msg.hasRsyncComplete()    -> migrationHandler.handleRsyncComplete(msg)
+            msg.hasRsyncProgress() -> migrationHandler.handleRsyncProgress(msg)
+
+            msg.hasRsyncComplete() -> migrationHandler.handleRsyncComplete(msg)
 
             // Console output + every unary file/console response type: DataOpResponseHandler owns
             // the correlation switch, so dispatch forwards the whole family in one branch.
-            else                      -> dataOpResponseHandler.handle(msg, msg.nodeId)
+            else -> dataOpResponseHandler.handle(msg, msg.nodeId)
         }
     }
 
@@ -178,11 +179,9 @@ class ControlServiceImpl(
             log.warn("Node $nodeId: control stream disconnected — marking unreachable")
             nodeStateReconciler.markNodeUnreachable(nodeId)
             registry.emit(AgentEvent.NodeStatusEvent(nodeId, NodeHealth.UNREACHABLE))
-        }
-        else if (wasOwner && registry.isConnected(nodeId)) {
+        } else if (wasOwner && registry.isConnected(nodeId)) {
             log.info("Node $nodeId: stream ended but new connection is already active — skipping degrade")
-        }
-        else if (!wasOwner) {
+        } else if (!wasOwner) {
             log.debug("Node $nodeId: stream finally skipped — not owner (superseded by newer connection)")
         }
     }
@@ -195,8 +194,7 @@ class ControlServiceImpl(
             if (k.startsWith(prefix)) {
                 v.completeExceptionally(Exception("Node $nodeId disconnected"))
                 true
-            }
-            else {
+            } else {
                 false
             }
         }
@@ -204,8 +202,7 @@ class ControlServiceImpl(
             if (k.startsWith(prefix)) {
                 v.close(Exception("Node $nodeId disconnected"))
                 true
-            }
-            else {
+            } else {
                 false
             }
         }
