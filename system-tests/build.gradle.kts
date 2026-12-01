@@ -141,12 +141,25 @@ tasks.named("check") {
 // Cache priming for CI: the single `build-images` job resolves the full test runtime classpath
 // (testcontainers, tomlj/antlr4, etc.) so the parallel shards never download those runtime-only
 // dependencies concurrently from Maven Central (429 Too Many Requests).
+//
+// Anything a *report* task resolves must be primed here too: `koverSystemTestReport` resolves
+// `koverCli` when it executes, and on a cold cache a single 429 from Maven Central failed the
+// merge job — and, when it hit a shard, skipped the whole image publish for a release tag.
 tasks.register("resolveTestRuntimeClasspath") {
     group = "verification"
     description = "Resolves the test runtime classpath (CI dependency-cache priming)."
     // A lazy FileCollection input is config-cache-safe (unlike capturing the configuration provider).
     val testRuntime = configurations.named("testRuntimeClasspath")
     inputs.files(testRuntime)
+    doLast { inputs.files.files.size }
+}
+
+tasks.register("resolveCoverageTooling") {
+    group = "verification"
+    description = "Resolves the Kover CLI/agent artifacts (CI dependency-cache priming)."
+    val cli = configurations.named("koverCli")
+    val agent = configurations.named("koverAgent")
+    inputs.files(cli, agent)
     doLast { inputs.files.files.size }
 }
 

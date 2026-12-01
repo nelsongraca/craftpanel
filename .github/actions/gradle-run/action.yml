@@ -1,0 +1,56 @@
+name: Run Gradle with registry retry
+description: >
+  Runs ./gradlew, retrying only when the failure is a transient registry/network error
+  (HTTP 429 from Maven Central, a 5xx, or a dropped connection). A real build or test failure
+  fails on the first attempt — the retry never masks a genuine red.
+
+inputs:
+  args:
+    description: >
+      Arguments for ./gradlew, space-separated (expanded unquoted, so do not pass values that
+      contain spaces). Example: ":system-tests:test -PwithCoverage -PkotestTags=ServerOps"
+    required: true
+  attempts:
+    description: Total attempts, including the first
+    required: false
+    default: "3"
+
+runs:
+  using: composite
+  steps:
+    - name: Run ./gradlew
+      shell: bash
+      env:
+        GRADLE_ARGS: ${{ inputs.args }}
+        MAX_ATTEMPTS: ${{ inputs.attempts }}
+      run: |
+        set -uo pipefail
+        log="$(mktemp)"
+        # Only these prove the failure came from a registry, not from the code under test.
+        transient_re='Received status code (429|5[0-9][0-9])|Too Many Requests|Connection reset|Read timed out|Connect timed out'
+
+        for ((attempt = 1; attempt <= MAX_ATTEMPTS; attempt++)); do
+          set +e
+          # shellcheck disable=SC2086  # intentional word splitting of GRADLE_ARGS
+          ./gradlew $GRADLE_ARGS 2>&1 | tee "${log}"
+          status="${PIPESTATUS[0]}"
+          set -e
+
+          if [ "${status}" -eq 0 ]; then
+            exit 0
+          fi
+
+          if ! command grep -qE "${transient_re}" "${log}"; then
+            echo "::error::Gradle failed with a non-transient error (exit ${status}) — not retrying."
+            exit "${status}"
+          fi
+
+          if [ "${attempt}" -ge "${MAX_ATTEMPTS}" ]; then
+            echo "::error::Gradle still failing on a transient registry error after ${MAX_ATTEMPTS} attempts."
+            exit "${status}"
+          fi
+
+          backoff=$(( attempt * 20 ))
+          echo "::warning::Registry/network error (exit ${status}) on attempt ${attempt}/${MAX_ATTEMPTS} — retrying in ${backoff}s."
+          sleep "${backoff}"
+        done

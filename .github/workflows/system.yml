@@ -33,9 +33,22 @@ jobs:
         run: ./gradlew :master:buildxBuild :agent:buildxBuild :fake-server:dockerBuildImage -PdockerCache=true
 
       # Single producer for the shard dependency cache: resolve everything the shards need
-      # (including runtime-only deps like testcontainers/antlr4) before they fan out.
+      # (including runtime-only deps like testcontainers/antlr4) before they fan out, plus the
+      # Kover CLI the coverage merge resolves at execution time.
       - name: Warm up system-tests test dependencies
-        run: ./gradlew :system-tests:compileTestKotlin :system-tests:resolveTestRuntimeClasspath
+        run: ./gradlew :system-tests:compileTestKotlin :system-tests:resolveTestRuntimeClasspath :system-tests:resolveCoverageTooling
+
+      # The merge job must not rebuild the jars: that is a cold dependency resolution on a job
+      # that only needs two files, and it is what took a 429 from Maven Central (netty) before.
+      - name: Package master/agent jars for the coverage merge
+        run: tar -cf /tmp/craftpanel-jars.tar master/build/libs/master.jar agent/build/libs/agent.jar
+
+      - name: Upload jars artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: craftpanel-jars
+          path: /tmp/craftpanel-jars.tar
+          retention-days: 1
 
       - name: Save Docker images
         run: |
@@ -81,7 +94,9 @@ jobs:
         run: docker load -i /tmp/craftpanel-images.tar
 
       - name: Run system tests
-        run: ./gradlew :system-tests:test -PwithCoverage -PskipDockerBuild -PkotestTags=${{ matrix.tag }} --configuration-cache-problems=warn
+        uses: ./.github/actions/gradle-run
+        with:
+          args: :system-tests:test -PwithCoverage -PskipDockerBuild -PkotestTags=${{ matrix.tag }} --configuration-cache-problems=warn
 
       - name: Upload test reports
         if: ${{ failure() }}
@@ -136,11 +151,24 @@ jobs:
           path: system-tests/build/tmp/kover-coverage
           merge-multiple: true
 
-      - name: Build master/agent jars
-        run: ./gradlew :master:jar :agent:jar
+      # Reuse the jars build-images already produced instead of rebuilding them here: this job
+      # only needs the two class files, and a cold `:master:jar` resolution is what 429'd before.
+      - name: Download master/agent jars
+        uses: actions/download-artifact@v8
+        with:
+          name: craftpanel-jars
+          path: /tmp
+
+      - name: Extract master/agent jars
+        run: |
+          tar -xf /tmp/craftpanel-jars.tar
+          test -f master/build/libs/master.jar
+          test -f agent/build/libs/agent.jar
 
       - name: Generate merged coverage report
-        run: ./gradlew :system-tests:koverSystemTestReport -PwithCoverage -PskipDockerBuild
+        uses: ./.github/actions/gradle-run
+        with:
+          args: :system-tests:koverSystemTestReport -PwithCoverage -PskipDockerBuild
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7

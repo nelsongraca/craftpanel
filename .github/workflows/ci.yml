@@ -86,7 +86,9 @@ jobs:
         run: sudo apt-get install -y pv
 
       - name: Run backend unit tests
-        run: ./gradlew :master:test :agent:test :common:test -PwithCoverage
+        uses: ./.github/actions/gradle-run
+        with:
+          args: :master:test :agent:test :common:test -PwithCoverage
 
       - uses: ./.github/actions/codecov-upload
         with:

@@ -150,6 +150,13 @@ Workflows in `.github/workflows/`:
 Registry and version passed via `-PimageRegistry` and `-PimageVersion` Gradle properties (`ghcr.io/nelsongraca`). Push is opt-in via `-Ppush=true` (default off — `dockerBuildAll` only loads into the
 local Docker daemon via `com.flowkode.buildx`'s `buildxBuild` task; `dockerPushAll` requires `-Ppush=true`).
 
+Maven Central rate-limits CI runners (HTTP 429), and a 429 in a shard skips the image publish for a release tag. Two rules follow:
+
+- **Anything a report task resolves at execution time must be primed in `system-tests`' `build-images` job** — `resolveTestRuntimeClasspath` and `resolveCoverageTooling` exist for exactly this.
+  Report/coverage tasks must never be the first thing to touch a repository.
+- **Gradle steps that still download go through `./.github/actions/gradle-run`**, which retries only on a registry/network error (429, 5xx, dropped connection) and fails immediately on a real
+  build or test failure. Never add a blanket `retry`/`continue-on-error` around tests instead.
+
 ### Releasing
 
 A call for a release or a hotfix always means **cut from the latest `master`** — `git pull` first. There is no maintenance branch: hotfix/patch versions are force-tagged on
