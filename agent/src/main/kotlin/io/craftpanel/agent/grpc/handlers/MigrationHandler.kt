@@ -23,8 +23,10 @@ class MigrationHandler(private val config: AgentConfig, private val containerMan
         val destPath = serverDataRoot(config.hostDataBasePath, cmd.serverId).toString()
         log.info("Migration ${cmd.migrationId}: preparing rsync receiver on port ${cmd.port} → $destPath")
         val rsyncImage = cmd.rsyncImage.ifEmpty { "alpine:latest" }
-        withContext(Dispatchers.IO) { containerManager.pullImage(rsyncImage) }
         runCatching {
+            // Inside the try: a pull failure (image unavailable on this node) must land in the
+            // same failure path as a container-start failure instead of escaping the handler.
+            withContext(Dispatchers.IO) { containerManager.pullImage(rsyncImage) }
             withContext(Dispatchers.IO) {
                 val password = generateRsyncPassword()
                 rsyncMigrator.startReceiver(
@@ -59,8 +61,9 @@ class MigrationHandler(private val config: AgentConfig, private val containerMan
         val sourcePath = serverDataRoot(config.hostDataBasePath, dataServerId).toString()
         log.info("Migration ${cmd.migrationId}: starting rsync transfer (final=${cmd.isFinalPass})")
         val rsyncImage = cmd.rsyncImage.ifEmpty { "alpine:latest" }
-        withContext(Dispatchers.IO) { containerManager.pullImage(rsyncImage) }
         runCatching {
+            // See handlePrepareRsyncReceive — the pull failure belongs to this step's failure path.
+            withContext(Dispatchers.IO) { containerManager.pullImage(rsyncImage) }
             withContext(Dispatchers.IO) {
                 rsyncMigrator.runTransfer(
                     migrationId = cmd.migrationId,

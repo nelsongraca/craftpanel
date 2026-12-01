@@ -42,11 +42,19 @@ interface ContainerManager {
     /** True iff the container exists AND its state is running. */
     fun isRunning(containerName: String): Boolean
 
+    /**
+     * Ensures [image] is available locally, pulling it when the recorded copy is missing or older
+     * than the configured max age.
+     *
+     * A failed pull is not fatal while a local copy exists — that copy is used. It throws
+     * [IllegalStateException] only when the image is absent and every attempt failed, so callers
+     * report the real reason instead of a later `No such image` from container creation.
+     */
     fun pullImage(image: String)
 
     /**
      * Best-effort pre-pull of [image] (unconditional; Docker no-ops when the tag has not moved).
-     * Distinct from [pullImage], whose build-age gate is the wrong throttle for a refresh cadence.
+     * Distinct from [pullImage]: a refresh never fails the caller, it only logs.
      */
     fun refreshImage(image: String)
 

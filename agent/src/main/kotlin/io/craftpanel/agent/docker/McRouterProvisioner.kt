@@ -2,7 +2,6 @@ package io.craftpanel.agent.docker
 
 import com.github.dockerjava.api.DockerClient
 import com.github.dockerjava.api.command.InspectContainerResponse
-import com.github.dockerjava.api.command.PullImageResultCallback
 import com.github.dockerjava.api.exception.ConflictException
 import com.github.dockerjava.api.exception.NotModifiedException
 import com.github.dockerjava.api.model.*
@@ -130,9 +129,7 @@ class McRouterProvisioner(
         log.info("Provisioning mc-router container ($image)")
         if (updateOnStart) {
             log.info("Pulling mc-router image $image")
-            docker.pullImageCmd(image)
-                .exec(PullImageResultCallback())
-                .awaitCompletion()
+            docker.pullImageWithRetry(withDefaultTag(image))
         } else {
             pullIfAbsent()
         }
@@ -258,16 +255,15 @@ class McRouterProvisioner(
         get() = cachedSocketGid ?: socketGidProvider()?.also { cachedSocketGid = it }
 
     private fun pullIfAbsent() {
+        val ref = withDefaultTag(image)
         val present = runCatching {
-            docker.inspectImageCmd(image)
+            docker.inspectImageCmd(ref)
                 .exec()
             true
         }.getOrDefault(false)
         if (!present) {
-            log.info("Pulling mc-router image $image")
-            docker.pullImageCmd(image)
-                .exec(PullImageResultCallback())
-                .awaitCompletion()
+            log.info("Pulling mc-router image $ref")
+            docker.pullImageWithRetry(ref)
         }
     }
 }

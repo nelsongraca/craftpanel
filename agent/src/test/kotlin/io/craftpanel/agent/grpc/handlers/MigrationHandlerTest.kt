@@ -89,6 +89,26 @@ class MigrationHandlerTest :
             channel.tryReceive().isFailure shouldBe true
         }
 
+        test("prepare receiver does not emit ready and does not throw when the image cannot be pulled") {
+            val containers = mockk<ContainerManager>(relaxed = true)
+            every { containers.pullImage(any()) } throws IllegalStateException("image alpine:latest is not available")
+            val migrator = mockk<RsyncMigrator>(relaxed = true)
+            val (channel, out) = outbound()
+
+            runBlocking {
+                MigrationHandler(config, containers, migrator).handlePrepareRsyncReceive(
+                    prepareRsyncReceiveCommand {
+                        migrationId = "migration-pull-fail"
+                        serverId = "srv-1"
+                    },
+                    out
+                )
+            }
+
+            channel.tryReceive().isFailure shouldBe true
+            verify(exactly = 0) { migrator.startReceiver(any(), any(), any(), any(), any()) }
+        }
+
         test("start rsync forwards progress and reports a failed transfer") {
             val containers = mockk<ContainerManager>(relaxed = true)
             val migrator = mockk<RsyncMigrator>()

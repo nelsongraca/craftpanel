@@ -583,6 +583,8 @@ PostgreSQL via Exposed ORM 1.0 and HikariCP. Use `org.jetbrains.exposed.v1.*` im
 - Don't use `java.util.UUID` — use `kotlin.uuid.Uuid` (`Uuid.random()`, `Uuid.parse()`, no `.toJavaUuid()`/`.toKotlinUuid()` conversions; Exposed 1.3.0 `uuid()` columns return `Uuid` natively)
 - Don't use `kotlin.io.encoding.Base64.encode()` for WS ticket tokens — produces standard base64 with `+`/`/`/`=` that are URL-unsafe in `?ticket=` query params; use
   `java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)`
+- Don't call `docker.pullImageCmd(...)` with an untagged reference — docker-java never defaults the tag, so the daemon receives `?fromImage=alpine` and answers
+  `500 unsupported manifest media type … manifest.v1+prettyjws`. Go through `withDefaultTag(...)` / `pullImageWithRetry(...)` in `agent/docker/ImagePulls.kt`
 
 ## Agent skills
 

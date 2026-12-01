@@ -53,7 +53,7 @@ sealed class MigrationEvent {
 @Serializable
 data class MigrateRequest(
     @SerialName("target_node_id") val targetNodeId: String,
-    @SerialName("rsync_image") val rsyncImage: String = "alpine",
+    @SerialName("rsync_image") val rsyncImage: String = "alpine:latest",
     @SerialName("player_warning_message") val playerWarningMessage: String = "Server is restarting in 60 seconds"
 )
 
