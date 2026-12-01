@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * Slow-cadence owner of per-server data directory size.
@@ -112,10 +113,12 @@ class DiskUsageSampler(
                 log.debug("No data directory for server {}: {}", next.serverId, e.message)
                 return null
             }
+        val walkStarted = TimeSource.Monotonic.markNow()
         val bytes = withContext(Dispatchers.IO) {
             val job = coroutineContext[Job]
             DirectoryUsage.apparentBytes(dir) { job?.isActive == false }
         } ?: return null
+        val walkMillis = walkStarted.elapsedNow().inWholeMilliseconds
 
         out.sendTelemetry {
             diskUsage = ServerDiskUsageUpdate.newBuilder()
@@ -130,7 +133,7 @@ class DiskUsageSampler(
                 )
                 .build()
         }
-        log.debug("Sampled disk usage for server {}: {} bytes", next.serverId, bytes)
+        log.debug("Sampled disk usage for server {}: {} bytes in {} ms", next.serverId, bytes, walkMillis)
         return next.serverId
     }
 
