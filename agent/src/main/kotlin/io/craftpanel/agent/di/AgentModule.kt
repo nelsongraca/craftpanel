@@ -31,6 +31,7 @@ import kotlinx.coroutines.channels.Channel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import java.io.File
+import java.nio.file.Path
 import java.time.Duration
 
 class ConnectionScope
@@ -75,11 +76,14 @@ val agentModule = module {
     single { OutboundSink() }
     single(named(RUNTIME_SCOPE)) { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     single<ContainerManager> {
+        val config = get<AgentConfig>()
         DockerContainerManager(
             get<DockerClient>(),
             get<WatcherGate>(),
-            get<AgentConfig>().containerNamePrefix,
-            get<AgentConfig>().pullMaxImageAgeHours
+            config.containerNamePrefix,
+            config.pullMaxImageAgeHours,
+            // Next to the node identity: the same volume that survives an agent restart.
+            ImagePullTimes(Path.of(config.keyFilePath).parent?.resolve("image-pulls.properties"))
         )
     }
     single {

@@ -226,7 +226,7 @@ function MigrateModal({
     const [nodes, setNodes] = useState<Node[]>([]);
     const [loadingNodes, setLoadingNodes] = useState(true);
     const [targetNodeId, setTargetNodeId] = useState("");
-    const [rsyncImage, setRsyncImage] = useState("alpine");
+    const [rsyncImage, setRsyncImage] = useState("alpine:latest");
     const [warningMessage, setWarningMessage] = useState("Server is restarting in 60 seconds");
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -312,7 +312,7 @@ function MigrateModal({
                                     value={rsyncImage}
                                     onChange={(e) => setRsyncImage(e.target.value)}
                                     className="w-full rounded border border-border bg-surface-high px-3 py-2 font-mono text-xs text-text-primary focus:border-accent focus:outline-none"
-                                    placeholder="alpine"
+                                    placeholder="alpine:latest"
                                 />
                             </div>
 

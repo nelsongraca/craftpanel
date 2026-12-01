@@ -2,7 +2,6 @@ package io.craftpanel.agent.docker
 
 import com.github.dockerjava.api.DockerClient
 import com.github.dockerjava.api.async.ResultCallback
-import com.github.dockerjava.api.command.PullImageResultCallback
 import com.github.dockerjava.api.exception.ConflictException
 import com.github.dockerjava.api.exception.NotFoundException
 import com.github.dockerjava.api.model.*
@@ -13,8 +12,6 @@ import io.craftpanel.proto.*
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.io.InputStream
-import java.time.Duration
-import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /**
@@ -30,7 +27,9 @@ class DockerContainerManager(
     private val docker: DockerClient,
     private val gate: WatcherGate,
     private val containerNamePrefix: String = ContainerNames.DEFAULT_PREFIX,
-    private val pullMaxImageAgeHours: Long = 24
+    private val pullMaxImageAgeHours: Long = 24,
+    private val pullTimes: ImagePullTimes = ImagePullTimes(file = null),
+    private val pullRetryDelayMs: Long = PULL_RETRY_DELAY_MS
 ) : ContainerManager {
 
     private val log = LoggerFactory.getLogger(DockerContainerManager::class.java)
@@ -180,43 +179,59 @@ class DockerContainerManager(
     override fun pullImage(image: String) = pullImage(image, pullMaxImageAgeHours)
 
     override fun refreshImage(image: String) {
-        runCatching {
-            docker.pullImageCmd(image)
-                .exec(PullImageResultCallback())
-                .awaitCompletion()
-            log.info("Refreshed image $image")
-        }.onFailure {
-            log.warn("Failed to refresh image $image — keeping local copy: ${it.message}")
-        }
+        val ref = withDefaultTag(image)
+        runCatching { docker.pullImageWithRetry(ref, pullRetryDelayMs) }
+            .onSuccess {
+                pullTimes.record(ref)
+                log.info("Refreshed image $ref")
+            }
+            .onFailure {
+                log.warn("Failed to refresh image $ref — keeping local copy: ${it.message}")
+            }
     }
 
     private fun pullImage(image: String, maxAgeHours: Long) {
-        val cachedAt = runCatching {
-            docker.inspectImageCmd(image)
-                .exec().created
-        }.getOrNull()
+        // Docker's pull API does not default the tag — see [withDefaultTag].
+        val ref = withDefaultTag(image)
+        val present = imagePresent(ref)
+        val age = pullTimes.age(ref)
 
-        if (cachedAt != null) {
-            val age = Duration.between(
-                Instant.parse(cachedAt),
-                Instant.now()
-            )
-            if (age.toHours() < maxAgeHours) {
-                log.info("Skipping pull for $image — local image is ${age.toMinutes()}m old (max ${maxAgeHours}h)")
+        if (present && age != null && age.toHours() < maxAgeHours) {
+            log.info("Skipping pull for $ref — local copy pulled ${age.toMinutes()}m ago (max ${maxAgeHours}h)")
+            return
+        }
+        if (present) {
+            val freshness = age?.let { "is ${it.toHours()}h old" } ?: "has no recorded pull time"
+            log.info("Local copy of $ref $freshness — pulling a fresh one")
+        }
+
+        try {
+            docker.pullImageWithRetry(ref, pullRetryDelayMs)
+        } catch (ex: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw ex
+        } catch (ex: Exception) {
+            if (present) {
+                // A stale cached copy is better than refusing to start: the caller can still run.
+                log.warn("Failed to pull image $ref — using the local copy already on this node: ${ex.message}")
                 return
             }
-            log.info("Local image $image is ${age.toHours()}h old — pulling fresh copy")
+            throw IllegalStateException(
+                "Image $ref is not available on this node: $PULL_ATTEMPTS pull attempts failed (${ex.message}). " +
+                    "Check the node's registry mirror/proxy configuration.",
+                ex
+            )
         }
-
-        runCatching {
-            docker.pullImageCmd(image)
-                .exec(PullImageResultCallback())
-                .awaitCompletion()
-            log.info("Pulled image $image")
-        }.onFailure {
-            log.warn("Failed to pull image $image — using local cache if available: ${it.message}")
-        }
+        pullTimes.record(ref)
+        log.info("Pulled image $ref")
     }
+
+    /** Whether a local copy exists at all — `inspectImageCmd` throws [NotFoundException] when absent. */
+    private fun imagePresent(ref: String): Boolean = runCatching {
+        docker.inspectImageCmd(ref)
+            .exec()
+        true
+    }.getOrDefault(false)
 
     override fun startContainer(containerName: String) {
         docker.startContainerCmd(containerName)

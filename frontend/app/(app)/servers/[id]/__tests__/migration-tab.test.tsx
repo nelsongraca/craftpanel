@@ -258,7 +258,7 @@ describe("MigrationTab", () => {
                 path: { id: "s1" },
                 body: {
                     target_node_id: "n2",
-                    rsync_image: "alpine",
+                    rsync_image: "alpine:latest",
                     player_warning_message: "Server is restarting in 60 seconds",
                 },
             })
