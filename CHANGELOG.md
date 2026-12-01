@@ -1,3 +1,19 @@
+## [1.6.0] - 2026-12-01
+
+### Features
+
+- log how long a data-directory size calculation takes (02c836e2a3ef623)
+- make disk usage sampling intervals configurable (dac09ebd586c892)
+- report per-server data directory size (2935168f56e0f0f)
+- add rsync filter patterns and host-network loopback support (f2eb1f02b53a715)
+- clone data copy form, progress and badges (eb297cd8d187f69)
+- copy server data as a background job (219179b5a02faf2)
+
+### Bug Fixes
+
+- walk the container data path when sizing a server directory (19b7b42e65aa519)
+- create rsync bind directories as the agent user (0db694e9cafa52c)
+
 ## [1.5.0] - 2026-11-07
 
 ### Features
