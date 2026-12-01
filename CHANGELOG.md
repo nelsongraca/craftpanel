@@ -1,3 +1,9 @@
+## [1.6.1] - 2026-12-01
+
+### Bug Fixes
+
+- tag image pulls and stop swallowing pull failures (fa2e4ab657e64bc)
+
 ## [1.6.0] - 2026-12-01
 
 ### Features
