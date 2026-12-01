@@ -1,6 +1,10 @@
+import craftpanel.dockerArch
 import craftpanel.dockerCacheEnabled
+import craftpanel.dockerDigestPushArgs
 import craftpanel.dockerImageBase
 import craftpanel.dockerImageTag
+import craftpanel.dockerPlatforms
+import craftpanel.dockerPushByDigestEnabled
 import craftpanel.dockerPushEnabled
 
 plugins {
@@ -81,20 +85,29 @@ tasks.register<Copy>("stageDocker") {
 val gitVersion = rootProject.extra["gitVersion"] as Provider<String>
 
 val pushEnabled = dockerPushEnabled(project)
+val pushByDigest = dockerPushByDigestEnabled(project)
+val image = dockerImageBase(project, "master")
 
 buildx {
-    imageName = dockerImageBase(project, "master")
+    imageName = image
     tags = listOf(dockerImageTag(project))
     context = layout.buildDirectory.dir("docker")
         .get()
     dockerfile = layout.buildDirectory.file("docker/Dockerfile")
         .get().asFile
+    platforms.set(dockerPlatforms(project))
     labels { put("org.opencontainers.image.version", gitVersion.get()) }
     push = pushEnabled
     load = !pushEnabled
+    if (pushByDigest) {
+        tags.set(emptyList())
+        push.set(false)
+        load.set(false)
+        extraArgs.set(dockerDigestPushArgs(project, image))
+    }
     if (dockerCacheEnabled(project)) {
-        cacheFrom.set("type=gha,scope=master")
-        cacheTo.set("type=gha,scope=master,mode=max")
+        cacheFrom.set("type=gha,scope=master-${dockerArch(project)}")
+        cacheTo.set("type=gha,scope=master-${dockerArch(project)},mode=max")
     }
 }
 

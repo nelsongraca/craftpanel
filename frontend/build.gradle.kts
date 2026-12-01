@@ -1,6 +1,10 @@
+import craftpanel.dockerArch
 import craftpanel.dockerCacheEnabled
+import craftpanel.dockerDigestPushArgs
 import craftpanel.dockerImageBase
 import craftpanel.dockerImageTag
+import craftpanel.dockerPlatforms
+import craftpanel.dockerPushByDigestEnabled
 import craftpanel.dockerPushEnabled
 import org.siouan.frontendgradleplugin.infrastructure.gradle.AssembleTask
 
@@ -104,6 +108,8 @@ tasks.named("assemble") {
 @Suppress("UNCHECKED_CAST")
 val gitVersion = rootProject.extra["gitVersion"] as Provider<String>
 val pushEnabled = dockerPushEnabled(project)
+val pushByDigest = dockerPushByDigestEnabled(project)
+val image = dockerImageBase(project, "frontend")
 
 // Expose the git build hash to `next build` so Next inlines it into the server bundle
 // (NEXT_PUBLIC_ vars are hardcoded at build time). Gradle is the single source of the hash.
@@ -113,16 +119,23 @@ tasks.named<AssembleTask>("assembleFrontend") {
 }
 
 buildx {
-    imageName = dockerImageBase(project, "frontend")
+    imageName = image
     tags = listOf(dockerImageTag(project))
     context = layout.projectDirectory
     dockerfile = file("Dockerfile")
+    platforms.set(dockerPlatforms(project))
     labels { put("org.opencontainers.image.version", gitVersion.get()) }
     push = pushEnabled
     load = !pushEnabled
+    if (pushByDigest) {
+        tags.set(emptyList())
+        push.set(false)
+        load.set(false)
+        extraArgs.set(dockerDigestPushArgs(project, image))
+    }
     if (dockerCacheEnabled(project)) {
-        cacheFrom.set("type=gha,scope=frontend")
-        cacheTo.set("type=gha,scope=frontend,mode=max")
+        cacheFrom.set("type=gha,scope=frontend-${dockerArch(project)}")
+        cacheTo.set("type=gha,scope=frontend-${dockerArch(project)},mode=max")
     }
 }
 

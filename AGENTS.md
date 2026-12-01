@@ -138,6 +138,10 @@ registered via `registerAppRoutes()` in `AppRoutes.kt` — add new routes there 
 ./gradlew dockerBuildAll -PimageRegistry=ghcr.io/nelsongraca -PimageVersion=1.0.0
 ```
 
+Published images are multi-arch (`linux/amd64` + `linux/arm64`) behind one manifest list. `dockerPlatforms` defaults to empty = host platform only; CI builds each arch on a native runner (`ubuntu-latest` /
+`ubuntu-24.04-arm`, no QEMU) and pushes with `-PpushByDigest=true`, then merges the digests with `docker buildx imagetools create` (`.github/actions/publish-per-arch`, `.github/actions/publish-manifests`).
+Never tag per architecture — `type=gha` cache scopes are per-arch too (`scope=master-arm64`), otherwise the parallel builds evict each other's cache.
+
 ## CI
 
 Workflows in `.github/workflows/`:
@@ -148,7 +152,7 @@ Workflows in `.github/workflows/`:
 - **docs.yml** — builds and deploys MkDocs site
 
 Registry and version passed via `-PimageRegistry` and `-PimageVersion` Gradle properties (`ghcr.io/nelsongraca`). Push is opt-in via `-Ppush=true` (default off — `dockerBuildAll` only loads into the
-local Docker daemon via `com.flowkode.buildx`'s `buildxBuild` task; `dockerPushAll` requires `-Ppush=true`).
+local Docker daemon via `com.flowkode.buildx`'s `buildxBuild` task; `dockerPushAll` requires `-Ppush=true` or `-PpushByDigest=true`).
 
 ### Releasing
 

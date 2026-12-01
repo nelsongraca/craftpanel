@@ -1,0 +1,77 @@
+name: Publish multi-arch manifests
+description: >
+  Merges the per-architecture images pushed by the native build jobs into a single multi-arch
+  manifest list per image and tag. Each build job pushes by digest (no tag) and uploads a
+  `digests.txt`, so nothing architecture-specific is ever published under a user-facing tag.
+
+inputs:
+  registry:
+    description: Registry/repository prefix, e.g. ghcr.io/org/craftpanel
+    required: true
+  images:
+    description: Space-separated image suffixes to merge, e.g. "master agent frontend"
+    required: true
+  tags:
+    description: Space-separated tags to apply to every image, e.g. "1.6.0 latest"
+    required: true
+  pattern:
+    description: Artifact name pattern holding the per-architecture digest files
+    required: false
+    default: image-digests-*
+
+runs:
+  using: composite
+  steps:
+    - name: Download per-architecture digests
+      uses: actions/download-artifact@v8
+      with:
+        pattern: ${{ inputs.pattern }}
+        path: ${{ runner.temp }}/image-digests
+
+    - name: Create manifest lists
+      shell: bash
+      env:
+        REGISTRY: ${{ inputs.registry }}
+        IMAGES: ${{ inputs.images }}
+        TAGS: ${{ inputs.tags }}
+        DIGEST_ROOT: ${{ runner.temp }}/image-digests
+        PATTERN: ${{ inputs.pattern }}
+      run: |
+        set -euo pipefail
+
+        # download-artifact extracts each matching artifact into a directory named after it
+        prefix="${PATTERN%\*}"
+
+        for img in $IMAGES; do
+          refs=()
+          for arch in amd64 arm64; do
+            file="$DIGEST_ROOT/${prefix}${arch}/digests.txt"
+            if [[ ! -f "$file" ]]; then
+              echo "::error::missing digest artifact for $arch ($file)"
+              exit 1
+            fi
+            digest=$(sed -n "s/^${img}=//p" "$file")
+            if [[ -z "$digest" ]]; then
+              echo "::error::no $arch digest recorded for $img"
+              exit 1
+            fi
+            refs+=("$REGISTRY/$img@$digest")
+          done
+
+          for tag in $TAGS; do
+            ref="$REGISTRY/$img:$tag"
+            echo "::group::Creating $ref"
+            docker buildx imagetools create -t "$ref" "${refs[@]}"
+
+            # Fail loudly rather than leave a single-arch image behind a multi-arch tag.
+            platforms=$(docker buildx imagetools inspect --raw "$ref" \
+              | jq -r '[.manifests[]?.platform.architecture
+                        | select(. == "amd64" or . == "arm64")] | unique | join(",")')
+            if [[ "$platforms" != "amd64,arm64" ]]; then
+              echo "::error::$ref has platforms [${platforms}], expected [amd64,arm64]"
+              exit 1
+            fi
+            echo "$ref -> $platforms"
+            echo "::endgroup::"
+          done
+        done

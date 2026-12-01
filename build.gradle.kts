@@ -1,4 +1,6 @@
 import craftpanel.ReleaseTask
+import craftpanel.dockerPushByDigestEnabled
+import craftpanel.dockerPushEnabled
 
 plugins {
     base
@@ -147,7 +149,7 @@ if (project.hasProperty("withCoverage")) {
 // ---------------------------------------------------------------------------
 val dockerBuildAll by tasks.registering {
     group = "docker"
-    description = "Builds all Docker images (loads into local daemon unless -Ppush=true)"
+    description = "Builds all Docker images (loads into local daemon unless -Ppush=true or -PpushByDigest=true)"
     dependsOn(
         ":master:buildxBuild",
         ":agent:buildxBuild",
@@ -157,14 +159,15 @@ val dockerBuildAll by tasks.registering {
 
 val dockerPushAll by tasks.registering {
     group = "docker"
-    description = "Builds and pushes all Docker images. Requires -Ppush=true."
+    description = "Builds and pushes all Docker images. Requires -Ppush=true or -PpushByDigest=true."
     dependsOn(dockerBuildAll)
 }
 
 gradle.taskGraph.whenReady {
     if (hasTask(dockerPushAll.get())) {
-        require(findProperty("push")?.toString().toBoolean() == true) {
-            "dockerPushAll requires -Ppush=true (drives the buildx `push` flag on each module)"
+        require(dockerPushEnabled(project) || dockerPushByDigestEnabled(project)) {
+            "dockerPushAll requires -Ppush=true or -PpushByDigest=true " +
+                "(either drives the buildx push flags on each module)"
         }
     }
 }

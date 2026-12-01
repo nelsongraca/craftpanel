@@ -149,10 +149,12 @@ Push is opt-in: the `push` flag on each module's `buildx { }` block is driven by
 
 Image names are driven by project properties — no hardcoded values:
 
-| Property        | Description     | Example            |
-|-----------------|-----------------|--------------------|
-| `imageRegistry` | Registry prefix | `ghcr.io/your-org` |
-| `imageVersion`  | Image tag       | `1.0.0`, `latest`  |
+| Property           | Description                          | Example                     |
+|--------------------|--------------------------------------|-----------------------------|
+| `imageRegistry`    | Registry prefix                      | `ghcr.io/your-org`          |
+| `imageVersion`     | Image tag                            | `1.0.0`, `latest`           |
+| `dockerPlatforms`  | Comma-separated target platforms     | `linux/amd64,linux/arm64`   |
+| `pushByDigest`     | Push untagged, record digest (CI)    | `true`                      |
 
 Pass them at invocation time:
 
@@ -163,15 +165,38 @@ Pass them at invocation time:
   -Ppush=true
 ```
 
-Resulting image names:
+Resulting image names (the suffix is appended to the registry prefix as-is):
 
 ```
-ghcr.io/your-org/craftpanel-master:1.0.0
-ghcr.io/your-org/craftpanel-agent:1.0.0
-ghcr.io/your-org/craftpanel-frontend:1.0.0
+ghcr.io/your-org/master:1.0.0
+ghcr.io/your-org/agent:1.0.0
+ghcr.io/your-org/frontend:1.0.0
 ```
 
-If `imageRegistry` is omitted the images are built locally without a registry prefix.
+`imageRegistry` defaults to `ghcr.io/nelsongraca/craftpanel` and `imageVersion` to `latest`.
+
+### Multi-arch images
+
+The published images are multi-arch: `linux/amd64` and `linux/arm64`, behind a single manifest list. Nothing is emulated — each architecture is built on a native runner and the two are merged, because the
+build artifacts (JVM distribution, Next.js standalone bundle with its native `sharp`/`@next/swc` binaries) are produced on the host and copied into the image, so they must match the image architecture.
+
+`dockerPlatforms` defaults to empty, meaning "host platform only" — that is what a local build wants. Targeting a foreign platform needs an emulated (QEMU) or remote builder, since the build itself is not
+cross-compiled.
+
+CI uses `-PpushByDigest=true` instead of tagging: each runner pushes an untagged image and records its digest in `<module>/build/docker-metadata.json`, and a merge job stitches the digests into one manifest
+list with `docker buildx imagetools create`. This keeps per-architecture images out of the tag namespace entirely, and means the version tag and `latest` share the same digests rather than being rebuilt:
+
+```bash
+./gradlew dockerPushAll \
+  -PpushByDigest=true \
+  -PdockerPlatforms=linux/arm64 \
+  -PimageRegistry=$IMAGE_REGISTRY
+```
+
+`push-by-digest` is not implemented by the `docker` driver, so digest publishing needs a `docker-container` builder (`docker buildx create --driver docker-container --use` locally, or
+`docker/setup-buildx-action` in CI — still no QEMU, since nothing is emulated).
+
+Note: `type=gha` layer caches are scoped per architecture (`scope=master-arm64`), otherwise the two parallel builds evict each other's cache.
 
 ### Task dependencies
 
