@@ -47,8 +47,9 @@ private fun nodeRow(id: Uuid) = NodeRow(
 class DashboardEventFilterTest :
     FunSpec({
 
-        fun filter(hasNodes: Boolean = true, canView: Boolean = true, canAlert: Boolean = true, networkId: Uuid? = null) = DashboardEventFilter(
+        fun filter(hasNodes: Boolean = true, hasNodeAlerts: Boolean = true, canView: Boolean = true, canAlert: Boolean = true, networkId: Uuid? = null) = DashboardEventFilter(
             hasNodes = { hasNodes },
+            hasNodeAlerts = { hasNodeAlerts },
             canViewServer = { _, _ -> canView },
             canManageServerAlerts = { _, _ -> canAlert },
             serverNetworkId = { networkId },
@@ -259,8 +260,8 @@ class DashboardEventFilterTest :
                 .shouldBeNull()
         }
 
-        test("AlertFiredEvent NODE scope gated by hasNodes") {
-            val fBlocked = filter(hasNodes = false)
+        test("AlertFiredEvent NODE scope gated by hasNodeAlerts") {
+            val fBlocked = filter(hasNodeAlerts = false)
             fBlocked.toEnvelope(
                 AgentEvent.AlertFiredEvent(
                     eventId = "e1",
@@ -275,7 +276,7 @@ class DashboardEventFilterTest :
             )
                 .shouldBeNull()
 
-            val fAllowed = filter(hasNodes = true)
+            val fAllowed = filter(hasNodeAlerts = true)
             fAllowed.toEnvelope(
                 AgentEvent.AlertFiredEvent(
                     eventId = "e1",
@@ -382,6 +383,7 @@ class DashboardEventFilterTest :
             val hidden = Uuid.random()
             val f = DashboardEventFilter(
                 hasNodes = { true },
+                hasNodeAlerts = { true },
                 canViewServer = { id, _ -> id == visible },
                 canManageServerAlerts = { _, _ -> true },
                 serverNetworkId = { null }
@@ -401,6 +403,7 @@ class DashboardEventFilterTest :
             val id = Uuid.random()
             val f = DashboardEventFilter(
                 hasNodes = { true },
+                hasNodeAlerts = { true },
                 canViewServer = { _, _ -> true },
                 canManageServerAlerts = { _, _ -> true },
                 serverNetworkId = { null }
@@ -423,6 +426,7 @@ class DashboardEventFilterTest :
             val visible = Uuid.random()
             val f = DashboardEventFilter(
                 hasNodes = { false },
+                hasNodeAlerts = { true },
                 canViewServer = { _, _ -> true },
                 canManageServerAlerts = { _, _ -> true },
                 serverNetworkId = { null }

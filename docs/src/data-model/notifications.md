@@ -13,12 +13,13 @@ worker pool owns delivery so a slow provider cannot backpressure the gRPC stream
 
 | Alert scope | Web Push recipients | Webhook channels |
 |-------------|---------------------|------------------|
-| `SERVER` | Users with `system.alerts` on the server's scope | The server's network channels |
-| `NODE` | Users with global `system.nodes` | Channels with `include_node_alerts = true` in networks that host a server on the node |
+| `SERVER` | Users with `server.alerts` on the server's scope | The server's network channels |
+| `NODE` | Users with global `node.alerts` | Channels with `include_node_alerts = true` in networks that host a server on the node |
 | `GLOBAL` | None (unused today) | None |
 
-Server admins deliberately do not receive node alerts. The Alerts page and threshold/event API stay
-global (`system.alerts`); scope-aware alert administration is a future change.
+Server admins deliberately do not receive node alerts. The Alerts page and threshold/event API use
+the same gates: scoped `server.alerts` for server rows and global `node.alerts` for node rows.
+`system.nodes` governs node management, not alert delivery.
 
 ## `push_subscriptions`
 

@@ -30,6 +30,7 @@ internal enum class WsEventType(val event: String) {
  */
 class DashboardEventFilter(
     private val hasNodes: () -> Boolean,
+    private val hasNodeAlerts: () -> Boolean,
     private val canViewServer: (Uuid, Uuid?) -> Boolean,
     private val canManageServerAlerts: (Uuid, Uuid?) -> Boolean,
     private val serverNetworkId: (String) -> Uuid?,
@@ -150,7 +151,7 @@ class DashboardEventFilter(
 
         is AgentEvent.AlertFiredEvent -> {
             val isResolved = event.resolvedAt != null
-            if (event.scopeType == ScopeType.NODE.name && !hasNodes()) return null
+            if (event.scopeType == ScopeType.NODE.name && !hasNodeAlerts()) return null
             if (event.scopeType == ScopeType.SERVER.name) {
                 val sid = runCatching { Uuid.parse(event.scopeId) }.getOrNull() ?: return null
                 val netId = serverNetworkId(event.scopeId)

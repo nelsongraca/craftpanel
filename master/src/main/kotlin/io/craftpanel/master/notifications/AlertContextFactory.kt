@@ -55,9 +55,9 @@ class AlertContextFactory(private val serverRepository: ServerRepository, privat
 }
 
 /**
- * Which users may receive an alert. Server alerts follow the `system.alerts` grant on the server's
- * scope; node alerts are infrastructure and follow the global `system.nodes` grant — server admins
- * deliberately do not receive them.
+ * Which users may receive an alert. Server alerts follow the `server.alerts` grant on the server's
+ * scope; node alerts follow the global `node.alerts` grant. Node management (`system.nodes`) is a
+ * separate concern and deliberately does not imply alert access.
  */
 class AlertAudienceResolver(private val subscriptionRepository: PushSubscriptionRepository) {
 
@@ -68,14 +68,14 @@ class AlertAudienceResolver(private val subscriptionRepository: PushSubscription
             ScopeType.SERVER -> subscriptions.filter {
                 PermissionResolver.hasPermission(
                     it.userId,
-                    Permission.SYSTEM_ALERTS,
+                    Permission.SERVER_ALERTS,
                     serverId = notification.scopeId,
                     networkId = notification.networkId
                 )
             }
 
             ScopeType.NODE -> subscriptions.filter {
-                PermissionResolver.hasPermission(it.userId, Permission.SYSTEM_NODES)
+                PermissionResolver.hasPermission(it.userId, Permission.NODE_ALERTS)
             }
 
             else -> emptyList()

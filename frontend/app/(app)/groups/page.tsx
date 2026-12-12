@@ -17,7 +17,7 @@ import {Dialog, DialogContent, DialogHeader, DialogTitle} from "@/components/ui/
 const PERMISSION_GROUPS: {label: string; nodes: string[]}[] = [
     {
         label: "System",
-        nodes: ["system.settings", "system.users", "system.nodes", "system.groups", "system.alerts"],
+        nodes: ["system.settings", "system.users", "system.nodes", "node.alerts", "system.groups"],
     },
     {
         label: "Server",
@@ -41,6 +41,7 @@ const PERMISSION_GROUPS: {label: string; nodes: string[]}[] = [
             "server.backup",
             "server.cron",
             "server.migrate",
+            "server.alerts",
         ],
     },
     {

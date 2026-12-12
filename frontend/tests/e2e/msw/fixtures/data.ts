@@ -43,6 +43,7 @@ export const fakeUser: MeResponse = {
     permissions: ["*"],
     server_permissions: {},
     network_permissions: {},
+    alert_access: {server_alerts: true, node_alerts: true},
     totp_enabled: false,
 };
 
@@ -367,6 +368,8 @@ export const fakeAlertThresholds: AlertThresholdResponse[] = [
         id: "threshold-1",
         scope_type: "NODE",
         scope_id: "node-1",
+        scope_name: "node-1",
+        can_manage: true,
         metric: "cpu_percent",
         threshold_value: 90,
         threshold_state: null,

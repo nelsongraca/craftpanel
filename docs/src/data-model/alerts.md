@@ -44,3 +44,7 @@ A log of fired alert conditions. An event is created when a threshold is crossed
 | `fired_at`     | TIMESTAMPTZ | When the threshold was first crossed                      |
 | `resolved_at`  | TIMESTAMPTZ | `NULL` if the condition is still active                   |
 | `message`      | TEXT        | Human-readable description, e.g. `Node node1: RAM at 94%` |
+
+## Permissions
+
+`server.alerts` governs server-scoped thresholds/events and delivery; it is scopeable via group assignments (GLOBAL = all servers, NETWORK = servers in one network, SERVER = one server). `node.alerts` governs node-scoped thresholds/events and delivery and is global-only. `system.nodes` is node management and does not grant alert access. The API returns only rows the caller may manage.

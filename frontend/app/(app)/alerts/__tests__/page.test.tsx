@@ -9,14 +9,9 @@ const {subscribeMock} = vi.hoisted(() => ({
 vi.mock("@/lib/generated/sdk.gen", () => ({
     listAlertThresholds: vi.fn(),
     listAlertEvents: vi.fn(),
+    listAlertScopes: vi.fn(),
     createAlertThreshold: vi.fn(),
     deleteAlertThreshold: vi.fn(),
-    listNodes: vi.fn(),
-    listServers: vi.fn(),
-}));
-
-vi.mock("@/lib/auth-context", () => ({
-    useAuth: vi.fn(() => ({user: {permissions: []}})),
 }));
 
 vi.mock("@/lib/ws-context", () => ({
@@ -24,10 +19,9 @@ vi.mock("@/lib/ws-context", () => ({
 }));
 
 import {
-    listAlertThresholds, listAlertEvents, createAlertThreshold, deleteAlertThreshold,
-    listNodes, listServers,
+    listAlertThresholds, listAlertEvents, listAlertScopes, createAlertThreshold, deleteAlertThreshold,
 } from "@/lib/generated/sdk.gen";
-import {useAuth} from "@/lib/auth-context";
+import type {AlertScopeTargetsResponse} from "@/lib/generated/types.gen";
 import AlertsPage from "../page";
 import {selectComboboxOption} from "@/lib/test-utils";
 
@@ -36,6 +30,8 @@ function threshold(overrides: Record<string, unknown> = {}): Record<string, unkn
         id: "th-1",
         scope_type: "NODE",
         scope_id: "node-1",
+        scope_name: "Node 1",
+        can_manage: true,
         metric: "cpu_percent",
         threshold_value: 80,
         threshold_state: null,
@@ -67,26 +63,18 @@ async function renderWith(
     mocks: {
         thresholds?: Record<string, unknown>[];
         events?: Record<string, unknown>[];
-        permissions?: string[];
-        nodes?: Record<string, unknown>[];
-        servers?: Record<string, unknown>[];
+        scopes?: AlertScopeTargetsResponse;
     } = {},
 ) {
     const {
         thresholds: t = [threshold()],
         events: e = [event()],
-        permissions: p = [],
-        nodes: nd = [],
-        servers: sv = [],
+        scopes: s = {nodes: [], servers: []},
     } = mocks;
 
     vi.mocked(listAlertThresholds).mockResolvedValue({data: {thresholds: t}} as never);
     vi.mocked(listAlertEvents).mockResolvedValue({data: {events: e}} as never);
-    vi.mocked(listNodes).mockResolvedValue({data: nd} as never);
-    vi.mocked(listServers).mockResolvedValue({data: sv} as never);
-    (vi.mocked(useAuth) as ReturnType<typeof vi.fn>).mockReturnValue({
-        user: {permissions: p},
-    });
+    vi.mocked(listAlertScopes).mockResolvedValue({data: s} as never);
 
     const result = render(<AlertsPage/>);
 
@@ -107,6 +95,7 @@ describe("AlertsPage", () => {
             const def = deferred<{ data: { thresholds: Record<string, unknown>[] } }>();
             vi.mocked(listAlertThresholds).mockReturnValue(def.promise as never);
             vi.mocked(listAlertEvents).mockResolvedValue({data: {events: []}} as never);
+            vi.mocked(listAlertScopes).mockResolvedValue({data: {nodes: [], servers: []}} as never);
 
             render(<AlertsPage/>);
 
@@ -121,7 +110,7 @@ describe("AlertsPage", () => {
 
     describe("Empty states", () => {
         it('shows "No thresholds configured." when thresholds list is empty', async () => {
-            await renderWith({thresholds: [], events: [], permissions: ["system.alerts"]});
+            await renderWith({thresholds: [], events: []});
             expect(screen.getAllByText("No thresholds configured.").length).toBe(1);
         });
 
@@ -137,7 +126,7 @@ describe("AlertsPage", () => {
             await renderWith({thresholds: [th]});
 
             expect(screen.getAllByText("NODE").length).toBeGreaterThan(0);
-            expect(screen.getAllByText("node-1…").length).toBeGreaterThan(0);
+            expect(screen.getAllByText("Node 1").length).toBeGreaterThan(0);
             expect(screen.getAllByText("cpu_percent").length).toBeGreaterThan(0);
             expect(screen.getAllByText("> 80").length).toBeGreaterThan(0);
             expect(screen.getAllByText(/ago/).length).toBeGreaterThan(0);
@@ -173,7 +162,6 @@ describe("AlertsPage", () => {
             await renderWith({
                 thresholds: [th],
                 events: [ev1, ev2],
-                permissions: ["system.alerts"],
             });
 
             await userEvent.setup().click(screen.getAllByTitle("Delete threshold")[0]);
@@ -196,7 +184,6 @@ describe("AlertsPage", () => {
             await renderWith({
                 thresholds: [th],
                 events: [],
-                permissions: ["system.alerts"],
             });
 
             const user = userEvent.setup();
@@ -216,6 +203,14 @@ describe("AlertsPage", () => {
                     screen.queryByText("Cannot delete threshold in use"),
                 ).not.toBeInTheDocument();
             });
+        });
+
+        it("hides the delete action when can_manage is false", async () => {
+            await renderWith({
+                thresholds: [threshold({can_manage: false})],
+                events: [],
+            });
+            expect(screen.queryByTitle("Delete threshold")).not.toBeInTheDocument();
         });
     });
 
@@ -355,8 +350,7 @@ describe("AlertsPage", () => {
             await renderWith({
                 thresholds: [],
                 events: [],
-                permissions: ["system.alerts"],
-                nodes: [{id: "n1", display_name: "Node 1"}],
+                scopes: {nodes: [{id: "n1", display_name: "Node 1"}], servers: []},
             });
 
             const user = userEvent.setup();
@@ -394,8 +388,7 @@ describe("AlertsPage", () => {
             await renderWith({
                 thresholds: [],
                 events: [],
-                permissions: ["system.alerts"],
-                nodes: [{id: "n1", display_name: "Node 1"}],
+                scopes: {nodes: [{id: "n1", display_name: "Node 1"}], servers: []},
             });
 
             const user = userEvent.setup();
@@ -429,8 +422,7 @@ describe("AlertsPage", () => {
             await renderWith({
                 thresholds: [],
                 events: [],
-                permissions: ["system.alerts"],
-                servers: [{id: "s1", display_name: "Server 1"}],
+                scopes: {nodes: [], servers: [{id: "s1", display_name: "Server 1"}]},
             });
 
             const user = userEvent.setup();
@@ -465,16 +457,24 @@ describe("AlertsPage", () => {
         });
     });
 
-    describe("Permission gating", () => {
-        it("shows New Threshold button with system.alerts permission", async () => {
-            await renderWith({thresholds: [], events: [], permissions: ["system.alerts"]});
+    describe("Scope gating", () => {
+        it("shows New Threshold button when at least one scope is manageable", async () => {
+            await renderWith({
+                thresholds: [],
+                events: [],
+                scopes: {nodes: [{id: "n1", display_name: "Node 1"}], servers: []},
+            });
             expect(
                 screen.getByRole("button", {name: /New Threshold/i}),
             ).toBeInTheDocument();
         });
 
-        it("hides New Threshold button without system.alerts permission", async () => {
-            await renderWith({thresholds: [], events: [], permissions: []});
+        it("hides New Threshold button when no scopes are manageable", async () => {
+            await renderWith({
+                thresholds: [],
+                events: [],
+                scopes: {nodes: [], servers: []},
+            });
             expect(
                 screen.queryByRole("button", {name: /New Threshold/i}),
             ).not.toBeInTheDocument();

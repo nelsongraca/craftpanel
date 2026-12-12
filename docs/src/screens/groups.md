@@ -159,7 +159,7 @@ Group list and permission editor.
         </div>
         <div class="cp-perm-item">
           <div class="cp-checkbox"></div>
-          <span>system.alerts</span>
+          <span>node.alerts</span>
         </div>
       </div>
     </div>
@@ -221,6 +221,10 @@ Group list and permission editor.
         <div class="cp-perm-item checked">
           <div class="cp-checkbox">✓</div>
           <span>server.view</span>
+        </div>
+        <div class="cp-perm-item checked">
+          <div class="cp-checkbox">✓</div>
+          <span>server.alerts</span>
         </div>
       </div>
     </div>

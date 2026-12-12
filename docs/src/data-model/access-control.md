@@ -5,12 +5,12 @@
 ### `permission_node`
 
 ```
-system.settings  system.users     system.nodes     system.groups    system.alerts
+system.settings  system.users     system.nodes     system.groups    node.alerts
 server.create    server.delete    server.start      server.stop
 server.force_stop server.restart  server.configure  server.resources
 server.files     server.mods      server.console    server.export
-server.backup    server.migrate   server.view
-server.cron      server.expires   server.disable   server.dir_override
+server.backup    server.migrate   server.view       server.alerts
+server.cron      server.expires   server.disable    server.dir_override
 network.create   network.delete   network.configure network.view
 ```
 
@@ -52,7 +52,7 @@ Pre-seeded at first boot. `is_system = true` — cannot be deleted or renamed.
 | Group        | Permissions                                                                                        |
 |--------------|----------------------------------------------------------------------------------------------------|
 | Super Admin  | All permission nodes (`*`)                                                                         |
-| Server Admin | All except `system.settings`, `system.users`, `system.nodes`, `server.resources`, `server.migrate` |
+| Server Admin | All except `system.settings`, `system.users`, `system.nodes`, `node.alerts`, `server.resources`, `server.migrate`, `server.dir_override` |
 | Operator     | `server.restart`, `server.console`, `server.view`, `server.backup`                                 |
 | Viewer       | `server.view`                                                                                      |
 

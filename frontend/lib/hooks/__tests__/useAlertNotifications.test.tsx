@@ -16,6 +16,16 @@ vi.mock("@/lib/ws-context", () => ({
     }),
 }));
 
+vi.mock("@/lib/auth-context", () => ({
+    useAuth: () => ({
+        user: {
+            permissions: ["server.view", "system.nodes"],
+            server_permissions: {},
+            network_permissions: {},
+        },
+    }),
+}));
+
 import {useAlertNotifications} from "../useAlertNotifications";
 
 class FakeNotification {

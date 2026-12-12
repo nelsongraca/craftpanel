@@ -387,7 +387,7 @@ class PermissionsTest : BaseSystemTest() {
                 }
             }
 
-            should("return 403 when listing alert thresholds without system.alerts") {
+            should("return 403 when listing alert thresholds without alert permissions") {
                 val email = "perm-no-alerts-${System.currentTimeMillis()}@test.com"
                 val group = api.createGroup(
                     CreateGroupRequest(name = "no-alerts-group-${System.currentTimeMillis()}")

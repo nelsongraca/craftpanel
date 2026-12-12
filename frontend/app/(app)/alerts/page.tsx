@@ -6,13 +6,10 @@ import {
     createAlertThreshold,
     deleteAlertThreshold,
     listAlertEvents,
+    listAlertScopes,
     listAlertThresholds,
-    listNodes,
-    listServers,
 } from "@/lib/generated/sdk.gen";
-import type {CreateAlertThresholdRequest as CreateRequest} from "@/lib/generated/types.gen";
-import {useAuth} from "@/lib/auth-context";
-import {hasPermission} from "@/lib/permissions";
+import type {AlertScopeTargetsResponse, CreateAlertThresholdRequest as CreateRequest} from "@/lib/generated/types.gen";
 import type {AlertEvent, AlertThreshold} from "@/lib/types";
 import {useResourceList} from "@/lib/hooks/useResourceList";
 import {useWs} from "@/lib/ws-context";
@@ -58,9 +55,13 @@ const THRESHOLD_COLUMNS: SmartListColumn<AlertThreshold>[] = [
         ),
     },
     {
-        key: "scope_id",
-        header: "Scope ID",
-        render: (t) => <span className="text-text-muted">{t.scope_id.slice(0, 8)}…</span>,
+        key: "scope_name",
+        header: "Target",
+        render: (t) => (
+            <span className="text-text-primary" title={t.scope_id}>
+                {t.scope_name ?? `${t.scope_id.slice(0, 8)}…`}
+            </span>
+        ),
     },
     {key: "metric", header: "Metric", render: (t) => <span className="text-text-primary">{t.metric}</span>},
     {
@@ -130,14 +131,16 @@ function SectionHeader({title, action}: {title: string; action?: React.ReactNode
 // ── Create modal ──────────────────────────────────────────────────────────────
 
 function CreateThresholdModal({
+    scopes,
     onClose,
     onCreate,
 }: {
+    scopes: AlertScopeTargetsResponse;
     onClose: () => void;
     onCreate: (threshold: AlertThreshold) => void;
 }) {
     const [open, setOpen] = useState(true);
-    const [scopeType, setScopeType] = useState<"NODE" | "SERVER">("NODE");
+    const [scopeType, setScopeType] = useState<"NODE" | "SERVER">(scopes.nodes.length > 0 ? "NODE" : "SERVER");
     const [scopeId, setScopeId] = useState("");
     const [metric, setMetric] = useState(METRICS[0]);
     const [valueType, setValueType] = useState<"numeric" | "state">("numeric");
@@ -145,17 +148,9 @@ function CreateThresholdModal({
     const [thresholdState, setThresholdState] = useState("UNHEALTHY");
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [nodes, setNodes] = useState<{id: string; display_name: string}[]>([]);
-    const [servers, setServers] = useState<{id: string; display_name: string}[]>([]);
 
-    useEffect(() => {
-        listNodes().then(({data}) => {
-            if (data) setNodes(data);
-        });
-        listServers().then(({data}) => {
-            if (data) setServers(data);
-        });
-    }, []);
+    // `server_health` only exists per server; hide it when the caller has no server scope.
+    const metrics = scopes.servers.length > 0 ? METRICS : METRICS.filter((m) => m !== SERVER_HEALTH_METRIC);
 
     function handleScopeTypeChange(t: "NODE" | "SERVER") {
         setScopeType(t);
@@ -226,8 +221,8 @@ function CreateThresholdModal({
                             value={scopeType}
                             onChange={(e) => handleScopeTypeChange(e.target.value as "NODE" | "SERVER")}
                         >
-                            <option value="NODE">Node</option>
-                            <option value="SERVER">Server</option>
+                            {scopes.nodes.length > 0 && <option value="NODE">Node</option>}
+                            {scopes.servers.length > 0 && <option value="SERVER">Server</option>}
                         </SelectField>
                     </div>
 
@@ -243,7 +238,7 @@ function CreateThresholdModal({
                             onChange={(e) => setScopeId(e.target.value)}
                         >
                             <option value="">- select -</option>
-                            {(scopeType === "NODE" ? nodes : servers).map((item) => (
+                            {(scopeType === "NODE" ? scopes.nodes : scopes.servers).map((item) => (
                                 <option key={item.id} value={item.id}>
                                     {item.display_name}
                                 </option>
@@ -262,7 +257,7 @@ function CreateThresholdModal({
                             value={metric}
                             onChange={(e) => handleMetricChange(e.target.value)}
                         >
-                            {METRICS.map((m) => (
+                            {metrics.map((m) => (
                                 <option key={m} value={m}>
                                     {m}
                                 </option>
@@ -365,9 +360,6 @@ function CreateThresholdModal({
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function AlertsPage() {
-    const {user} = useAuth();
-    const permissions = user?.permissions ?? [];
-    const canManage = hasPermission(permissions, "system.alerts");
     const {subscribe} = useWs();
 
     const {
@@ -376,14 +368,24 @@ export default function AlertsPage() {
         setData: setThresholds,
     } = useResourceList(loadThresholds, [], {pollMs: 0});
     const [events, setEvents] = useState<AlertEvent[]>([]);
+    const [scopes, setScopes] = useState<AlertScopeTargetsResponse>({nodes: [], servers: []});
+    const [pageError, setPageError] = useState("");
     const [activeOnly, setActiveOnly] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [deleteError, setDeleteError] = useState<string | null>(null);
 
     useEffect(() => {
-        void listAlertEvents().then(({data}) => {
-            if (data?.events) setEvents(data.events);
+        void listAlertEvents().then(({data, error}) => {
+            if (error) setPageError((error as {message?: string}).message ?? "Failed to load alert events");
+            else if (data?.events) setEvents(data.events);
+        });
+    }, []);
+
+    useEffect(() => {
+        void listAlertScopes().then(({data, error}) => {
+            if (error) setPageError((error as {message?: string}).message ?? "Failed to load alert scopes");
+            else if (data) setScopes(data);
         });
     }, []);
 
@@ -423,12 +425,21 @@ export default function AlertsPage() {
     }
 
     const displayedEvents = activeOnly ? events.filter((e) => !e.resolved_at) : events;
+    const canCreate = scopes.nodes.length > 0 || scopes.servers.length > 0;
 
     return (
         <div>
             <PageHeader title="Alerts" subtitle="Configure metric thresholds and view fired alert events." />
 
             <div className="space-y-8 px-4 py-6">
+                {pageError && (
+                    <div className="flex items-center justify-between rounded border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
+                        <span>{pageError}</span>
+                        <button onClick={() => setPageError("")} className="ml-4 hover:opacity-70" aria-label="Dismiss">
+                            <X size={13} />
+                        </button>
+                    </div>
+                )}
                 {deleteError && (
                     <div className="flex items-center justify-between rounded border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
                         <span>{deleteError}</span>
@@ -453,7 +464,7 @@ export default function AlertsPage() {
                         <SectionHeader
                             title="Thresholds"
                             action={
-                                canManage && (
+                                canCreate && (
                                     <button
                                         onClick={() => setShowCreate(true)}
                                         className={BTN_PRIMARY + " flex items-center gap-1.5"}
@@ -466,7 +477,7 @@ export default function AlertsPage() {
                         />
                     }
                     actions={(t) =>
-                        canManage ? (
+                        t.can_manage ? (
                             <button
                                 onClick={() => void confirmDelete(t.id)}
                                 disabled={deleteId === t.id}
@@ -512,6 +523,7 @@ export default function AlertsPage() {
 
             {showCreate && (
                 <CreateThresholdModal
+                    scopes={scopes}
                     onClose={() => setShowCreate(false)}
                     onCreate={(t) => setThresholds((prev) => [t, ...prev])}
                 />

@@ -20,8 +20,8 @@ import {
     UserCircle,
     Users,
 } from "lucide-react";
-import {useAuth} from "@/lib/auth-context";
-import {hasPermission} from "@/lib/permissions";
+import {useAuth, type AuthUser} from "@/lib/auth-context";
+import {canAccessAlerts, hasPermission} from "@/lib/permissions";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -41,6 +41,7 @@ interface SidebarItem {
     href: string;
     icon: LucideIcon;
     permission?: string;
+    visible?: (user: AuthUser | null) => boolean;
 }
 
 interface SidebarSection {
@@ -67,7 +68,7 @@ const sidebarSections: SidebarSection[] = [
     {
         title: "System",
         items: [
-            {label: "Alerts", href: "/alerts", icon: Bell, permission: "system.alerts"},
+            {label: "Alerts", href: "/alerts", icon: Bell, visible: canAccessAlerts},
             {label: "Users", href: "/users", icon: Users, permission: "system.users"},
             {label: "Groups", href: "/groups", icon: KeyRound, permission: "system.groups"},
             {label: "Settings", href: "/settings", icon: Settings, permission: "system.settings"},
@@ -185,7 +186,7 @@ export default function Shell({children}: {children: React.ReactNode}) {
                 >
                     {sidebarSections.map((section) => {
                         const visibleItems = section.items.filter(
-                            (item) => !item.permission || hasPermission(permissions, item.permission),
+                            (item) => (!item.permission || hasPermission(permissions, item.permission)) && (!item.visible || item.visible(user)),
                         );
                         if (visibleItems.length === 0) return null;
                         return (

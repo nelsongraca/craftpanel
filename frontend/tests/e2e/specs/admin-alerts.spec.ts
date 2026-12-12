@@ -44,7 +44,7 @@ test("creates a threshold", async ({page, network}) => {
             HttpResponse.json({
                 thresholds: created
                     ? [
-                          {id: "threshold-new", scope_type: "NODE", scope_id: "node-1", metric: "cpu_percent", threshold_value: 80, threshold_state: null, created_at: "2025-01-03T00:00:00Z"},
+                          {id: "threshold-new", scope_type: "NODE", scope_id: "node-1", scope_name: "node-1", can_manage: true, metric: "cpu_percent", threshold_value: 80, threshold_state: null, created_at: "2025-01-03T00:00:00Z"},
                       ]
                     : [],
             })
@@ -52,7 +52,7 @@ test("creates a threshold", async ({page, network}) => {
         http.post("/api/alerts/thresholds", () => {
             created = true;
             return HttpResponse.json(
-                {id: "threshold-new", scope_type: "NODE", scope_id: "node-1", metric: "cpu_percent", threshold_value: 80, threshold_state: null, created_at: "2025-01-03T00:00:00Z"},
+                {id: "threshold-new", scope_type: "NODE", scope_id: "node-1", scope_name: "node-1", can_manage: true, metric: "cpu_percent", threshold_value: 80, threshold_state: null, created_at: "2025-01-03T00:00:00Z"},
                 {status: 201}
             );
         })
@@ -77,7 +77,7 @@ test("deletes a threshold", async ({page, network}) => {
             HttpResponse.json({
                 thresholds: deleted
                     ? []
-                    : [{id: "threshold-1", scope_type: "NODE", scope_id: "node-1", metric: "cpu_percent", threshold_value: 90, threshold_state: null, created_at: "2025-01-01T00:00:00Z"}],
+                    : [{id: "threshold-1", scope_type: "NODE", scope_id: "node-1", scope_name: "node-1", can_manage: true, metric: "cpu_percent", threshold_value: 90, threshold_state: null, created_at: "2025-01-01T00:00:00Z"}],
             })
         ),
         http.delete("/api/alerts/thresholds/:id", () => {

@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest'
-import {hasPermission, scopedPermissions} from './permissions'
+import {canAccessAlerts, hasPermission, scopedPermissions} from './permissions'
 
 describe('hasPermission', () => {
     it('grants everything with wildcard *', () => {
@@ -61,5 +61,28 @@ describe('scopedPermissions', () => {
     it('scoped permissions alone surface when no global permissions exist', () => {
         expect(scopedPermissions([], {'s1': ['server.restart']}, 's1'))
             .toEqual(['server.restart'])
+    })
+})
+
+describe('canAccessAlerts', () => {
+    it('uses the explicit alert_access flags when present', () => {
+        expect(canAccessAlerts({permissions: [], alert_access: {server_alerts: true, node_alerts: false}})).toBe(true)
+        expect(canAccessAlerts({permissions: [], alert_access: {server_alerts: false, node_alerts: true}})).toBe(true)
+        expect(canAccessAlerts({permissions: ['system.nodes'], alert_access: {server_alerts: false, node_alerts: false}})).toBe(false)
+    })
+
+    it('falls back to legacy permissions when alert_access is absent', () => {
+        expect(canAccessAlerts({permissions: ['system.alerts']})).toBe(true)
+        expect(canAccessAlerts({permissions: ['system.nodes']})).toBe(true)
+        expect(canAccessAlerts({permissions: ['server.view']})).toBe(false)
+    })
+
+    it('falls back to scoped server.alerts grants', () => {
+        expect(canAccessAlerts({permissions: [], server_permissions: {s1: ['server.alerts']}})).toBe(true)
+        expect(canAccessAlerts({permissions: [], network_permissions: {n1: ['server.alerts']}})).toBe(true)
+    })
+
+    it('returns false without a user', () => {
+        expect(canAccessAlerts(null)).toBe(false)
     })
 })

@@ -7,7 +7,7 @@ enum class Permission(val node: String) {
     SYSTEM_USERS("system.users"),
     SYSTEM_NODES("system.nodes"),
     SYSTEM_GROUPS("system.groups"),
-    SYSTEM_ALERTS("system.alerts"),
+    NODE_ALERTS("node.alerts"),
 
     SERVER_CREATE("server.create"),
     SERVER_DELETE("server.delete"),
@@ -31,6 +31,7 @@ enum class Permission(val node: String) {
     SERVER_EXPIRES("server.expires"),
     SERVER_DISABLE("server.disable"),
     SERVER_VIEW("server.view"),
+    SERVER_ALERTS("server.alerts"),
 
     NETWORK_VIEW("network.view"),
     NETWORK_CREATE("network.create"),

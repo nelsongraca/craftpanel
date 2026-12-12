@@ -10,7 +10,8 @@ Access control is implemented as a **permission node** system. Permissions are c
 | `system.users`      | Create, edit, and delete users and manage their group assignments                                                                                                                                               |
 | `system.groups`     | Create, edit, and delete user groups and assign their permissions                                                                                                                                               |
 | `system.nodes`      | Register, configure, and decommission nodes                                                                                                                                                                     |
-| `system.alerts`     | Manage alert thresholds and view alert events                                                                                                                                                                   |
+| `node.alerts`       | View and manage node alert thresholds and events; receives node alert notifications. Global only.                                                                                                               |
+| `server.alerts`     | View and manage server alert thresholds and events; receives server alert notifications. Scopeable to all servers, a network, or one server.                                                                  |
 | `server.create`     | Create new server instances                                                                                                                                                                                     |
 | `server.delete`     | Delete server instances and their data                                                                                                                                                                          |
 | `server.start`      | Start a stopped server                                                                                                                                                                                          |
@@ -44,11 +45,11 @@ The following groups are pre-configured on installation. Administrators may crea
 | Group            | Permissions                                                                                        |
 |------------------|----------------------------------------------------------------------------------------------------|
 | **Super Admin**  | All permission nodes                                                                               |
-| **Server Admin** | All except `system.settings`, `system.users`, `system.nodes`, `server.resources`, `server.migrate`, `server.dir_override` |
+| **Server Admin** | All except `system.settings`, `system.users`, `system.nodes`, `node.alerts`, `server.resources`, `server.migrate`, `server.dir_override` |
 | **Operator**     | `server.restart`, `server.console`, `server.view`, `server.backup`                                 |
 | **Viewer**       | `server.view`                                                                                      |
 
-Groups may be assigned **globally** (applies to all servers) or **scoped per server or network** — a user can be Server Admin on Network A and Viewer on Network B simultaneously.
+Groups may be assigned **globally** (applies to all servers) or **scoped per server or network** — a user can be Server Admin on Network A and Viewer on Network B simultaneously. `server.alerts` follows those scopes; `node.alerts` is global-only. `system.nodes` does not imply `node.alerts`.
 
 ## Authentication
 

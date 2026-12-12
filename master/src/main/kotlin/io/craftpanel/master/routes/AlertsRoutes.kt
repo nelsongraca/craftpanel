@@ -22,26 +22,25 @@ fun Route.alertsRoutes(alertService: AlertService) {
         route("/api/alerts") {
             get("/thresholds", {
                 operationId = "listAlertThresholds"
-                summary = "List alert thresholds"
+                summary = "List alert thresholds visible to the caller"
                 response {
                     code(HttpStatusCode.OK) { body<AlertThresholdsResponse>() }
                     code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
                 }
             }) {
-                call.requirePermission(Permission.SYSTEM_ALERTS)
                 val scopeType = call.request.queryParameters["scope_type"]
                 val scopeId = call.request.queryParameters["scope_id"]
-                    ?.let {
-                        runCatching {
-                            Uuid.parse(it)
-                        }.getOrNull()
-                    }
-                call.respond(AlertThresholdsResponse(alertService.listThresholds(scopeType, scopeId)))
+                    ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+                call.respond(
+                    AlertThresholdsResponse(
+                        alertService.listThresholds(call.authUserId(), scopeType, scopeId)
+                    )
+                )
             }
 
             post("/thresholds", {
                 operationId = "createAlertThreshold"
-                summary = "Create alert threshold"
+                summary = "Create an alert threshold"
                 request { body<CreateAlertThresholdRequest>() }
                 response {
                     code(HttpStatusCode.Created) { body<AlertThresholdResponse>() }
@@ -49,14 +48,13 @@ fun Route.alertsRoutes(alertService: AlertService) {
                     code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
                 }
             }) {
-                call.requirePermission(Permission.SYSTEM_ALERTS)
                 val req = call.receive<CreateAlertThresholdRequest>()
-                call.respond(HttpStatusCode.Created, alertService.createThreshold(req))
+                call.respond(HttpStatusCode.Created, alertService.createThreshold(call.authUserId(), req))
             }
 
             delete("/thresholds/{id}", {
                 operationId = "deleteAlertThreshold"
-                summary = "Delete alert threshold"
+                summary = "Delete an alert threshold"
                 request { pathParameter<String>("id") }
                 response {
                     code(HttpStatusCode.NoContent) { }
@@ -64,36 +62,41 @@ fun Route.alertsRoutes(alertService: AlertService) {
                     code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
                 }
             }) {
-                call.requirePermission(Permission.SYSTEM_ALERTS)
                 val id = call.parameters["id"]
-                    ?.let {
-                        runCatching {
-                            Uuid.parse(it)
-                        }.getOrNull()
-                    }
+                    ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
                     ?: return@delete call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid threshold ID"))
-                alertService.deleteThreshold(id)
+                alertService.deleteThreshold(call.authUserId(), id)
                 call.respond(HttpStatusCode.NoContent)
             }
 
             get("/events", {
                 operationId = "listAlertEvents"
-                summary = "List alert events"
+                summary = "List alert events visible to the caller"
                 response {
-                    code(HttpStatusCode.OK) { body<Map<String, List<AlertEventResponse>>>() }
+                    code(HttpStatusCode.OK) { body<AlertEventsListResponse>() }
                     code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
                 }
             }) {
-                call.requirePermission(Permission.SYSTEM_ALERTS)
                 val scopeType = call.request.queryParameters["scope_type"]
                 val scopeId = call.request.queryParameters["scope_id"]
-                    ?.let {
-                        runCatching {
-                            Uuid.parse(it)
-                        }.getOrNull()
-                    }
+                    ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
                 val activeOnly = call.request.queryParameters["active_only"] == "true"
-                call.respond(AlertEventsListResponse(alertService.listEvents(scopeType, scopeId, activeOnly)))
+                call.respond(
+                    AlertEventsListResponse(
+                        alertService.listEvents(call.authUserId(), scopeType, scopeId, activeOnly)
+                    )
+                )
+            }
+
+            get("/scopes", {
+                operationId = "listAlertScopes"
+                summary = "List the nodes and servers the caller can configure alerts for"
+                response {
+                    code(HttpStatusCode.OK) { body<AlertScopeTargetsResponse>() }
+                    code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
+                }
+            }) {
+                call.respond(alertService.listScopes(call.authUserId()))
             }
         }
     }

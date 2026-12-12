@@ -3,6 +3,7 @@ package io.craftpanel.master.database
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import io.craftpanel.master.config.DatabaseConfig
+import io.craftpanel.master.database.migrations.migrateAlertPermissions
 import io.craftpanel.master.database.migrations.seedSystemGroups
 import io.craftpanel.master.database.schema.*
 import io.craftpanel.master.domain.DesiredStatus
@@ -65,6 +66,7 @@ object DatabaseFactory {
             )
             widenCustomHostnameColumn()
             widenServerStatusColumn()
+            migrateAlertPermissions()
             seedSystemGroups()
             backfillDesiredStatus()
             migrateBackendForwardingEnvToColumn()

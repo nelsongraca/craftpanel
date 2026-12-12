@@ -30,13 +30,14 @@ object PermissionResolver {
     fun grants(granted: String, permission: Permission): Boolean = matches(granted, permission.node)
 
     /**
-     * Resolves, for every server the user can see, the union of permissions granted by their
-     * GLOBAL, SERVER-scoped, and NETWORK-scoped group assignments. Keyed by server id.
+     * Resolves, for every server the user has [required] on, the union of permissions granted by
+     * their GLOBAL, SERVER-scoped, and NETWORK-scoped group assignments. Keyed by server id.
      *
-     * Only servers the user can actually view (has [Permission.SERVER_VIEW] for) are included,
-     * mirroring the visibility logic so the frontend can render per-server action buttons.
+     * Defaults to [Permission.SERVER_VIEW], mirroring visibility so the frontend can render
+     * per-server action buttons. Pass a different permission (e.g. `server.alerts`) to discover
+     * servers a user can administer without also requiring view access.
      */
-    fun serverPermissions(userId: Uuid): Map<Uuid, Set<String>> = transaction {
+    fun serverPermissions(userId: Uuid, required: Permission = Permission.SERVER_VIEW): Map<Uuid, Set<String>> = transaction {
         val index = cachedIndex(userId) ?: return@transaction emptyMap()
 
         val servers = Servers.selectAll()
@@ -45,7 +46,7 @@ object PermissionResolver {
         buildMap {
             for ((serverId, networkId) in servers) {
                 val granted = index.permissionsFor(serverId, networkId)
-                if (granted.any { matches(it, Permission.SERVER_VIEW.node) }) put(serverId, granted)
+                if (granted.any { matches(it, required.node) }) put(serverId, granted)
             }
         }
     }

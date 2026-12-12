@@ -33,11 +33,12 @@ class DashboardService(
 
     private fun buildFilter(userId: Uuid) = DashboardEventFilter(
         hasNodes = { permissionResolver.hasPermission(userId, Permission.SYSTEM_NODES) },
+        hasNodeAlerts = { permissionResolver.hasPermission(userId, Permission.NODE_ALERTS) },
         canViewServer = { serverId, networkId ->
             permissionResolver.hasPermission(userId, Permission.SERVER_VIEW, serverId, networkId)
         },
         canManageServerAlerts = { serverId, networkId ->
-            permissionResolver.hasPermission(userId, Permission.SYSTEM_ALERTS, serverId, networkId)
+            permissionResolver.hasPermission(userId, Permission.SERVER_ALERTS, serverId, networkId)
         },
         serverNetworkId = { serverId ->
             val kId = runCatching { Uuid.parse(serverId) }.getOrNull()

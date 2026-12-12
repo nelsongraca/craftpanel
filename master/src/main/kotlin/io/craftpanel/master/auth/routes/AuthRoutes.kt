@@ -20,11 +20,7 @@ import kotlinx.serialization.Serializable
 import kotlin.uuid.Uuid
 
 @Serializable
-data class LoginRequest(
-    val email: String,
-    val password: String,
-    @SerialName("device_fingerprint") val deviceFingerprint: String? = null
-)
+data class LoginRequest(val email: String, val password: String, @SerialName("device_fingerprint") val deviceFingerprint: String? = null)
 
 @Serializable
 data class LoginResponse(
@@ -47,17 +43,10 @@ data class TotpVerifyRequest(
 data class TotpRecoveryRequest(@SerialName("temp_token") val tempToken: String, val code: String)
 
 @Serializable
-data class TotpSetupResponse(
-    val secret: String,
-    @SerialName("qr_data_uri") val qrDataUri: String,
-    @SerialName("recovery_codes") val recoveryCodes: List<String>
-)
+data class TotpSetupResponse(val secret: String, @SerialName("qr_data_uri") val qrDataUri: String, @SerialName("recovery_codes") val recoveryCodes: List<String>)
 
 @Serializable
-data class TotpStatusResponse(
-    val enabled: Boolean,
-    @SerialName("recovery_codes_remaining") val recoveryCodesRemaining: Int
-)
+data class TotpStatusResponse(val enabled: Boolean, @SerialName("recovery_codes_remaining") val recoveryCodesRemaining: Int)
 
 @Serializable
 data class TotpEnableRequest(val code: String)
@@ -69,10 +58,10 @@ data class TotpDisableRequest(val code: String)
 data class WsTicketResponse(val ticket: String, @SerialName("expires_in") val expiresIn: Int)
 
 @Serializable
-data class ChangePasswordRequest(
-    @SerialName("old_password") val oldPassword: String,
-    @SerialName("new_password") val newPassword: String
-)
+data class ChangePasswordRequest(@SerialName("old_password") val oldPassword: String, @SerialName("new_password") val newPassword: String)
+
+@Serializable
+data class AlertAccessResponse(@SerialName("server_alerts") val serverAlerts: Boolean, @SerialName("node_alerts") val nodeAlerts: Boolean)
 
 @Serializable
 data class MeResponse(
@@ -83,6 +72,7 @@ data class MeResponse(
     val permissions: List<String>,
     @SerialName("server_permissions") val serverPermissions: Map<String, List<String>>,
     @SerialName("network_permissions") val networkPermissions: Map<String, List<String>>,
+    @SerialName("alert_access") val alertAccess: AlertAccessResponse,
     @SerialName("totp_enabled") val totpEnabled: Boolean,
     @SerialName("must_change_password") val mustChangePassword: Boolean = false
 )
@@ -136,13 +126,14 @@ private fun lookupUserById(userRepository: UserRepository, userId: Uuid): UserBa
 private fun verifyTotpTempToken(jwtManager: JwtManager, rawToken: String): Uuid? {
     val decoded = try {
         jwtManager.verifier.verify(rawToken)
-    }
-    catch (_: JWTVerificationException) {
+    } catch (_: JWTVerificationException) {
         return null
     }
     if (decoded.getClaim("totp_challenge")
             .asBoolean() != true
-    ) return null
+    ) {
+        return null
+    }
     return decoded.subject?.let { runCatching { Uuid.parse(it) }.getOrNull() }
 }
 
@@ -493,8 +484,7 @@ fun Route.authRoutes(
                 val currentRefreshToken = call.request.cookies["refresh_token"]
                 if (currentRefreshToken != null) {
                     refreshTokenService.revokeAllExceptCurrent(userId, currentRefreshToken)
-                }
-                else {
+                } else {
                     refreshTokenService.revokeAll(userId)
                 }
                 call.respond(HttpStatusCode.NoContent)
@@ -736,6 +726,8 @@ fun Route.authRoutes(
                             .sorted()
                     }
 
+                val alertAccess = AlertAccessResolver.resolve(userId)
+
                 call.respond(
                     MeResponse(
                         id = userId.toString(),
@@ -745,6 +737,10 @@ fun Route.authRoutes(
                         permissions = permissions,
                         serverPermissions = serverPermissions,
                         networkPermissions = networkPermissions,
+                        alertAccess = AlertAccessResponse(
+                            serverAlerts = alertAccess.globalServerAlerts || alertAccess.serverIds.isNotEmpty(),
+                            nodeAlerts = alertAccess.nodeAlerts
+                        ),
                         totpEnabled = userRepository.findById(userId)?.totpEnabled ?: false,
                         mustChangePassword = userInfo.mustChangePassword
                     )

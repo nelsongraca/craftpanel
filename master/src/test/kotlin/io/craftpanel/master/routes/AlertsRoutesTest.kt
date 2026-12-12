@@ -8,6 +8,7 @@ import io.craftpanel.master.service.AlertService
 import io.craftpanel.master.service.repo.impl.AlertRepositoryImpl
 import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.ktor.client.call.*
 import io.ktor.client.request.*
@@ -17,6 +18,7 @@ import io.ktor.server.testing.*
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.*
+import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -53,14 +55,39 @@ class AlertsRoutesTest :
             }[Users.id].let { Uuid.parse(it.toString()) }
         }
 
-        fun assignGlobalGroup(userId: Uuid, groupName: String) = transaction {
+        fun assignGroup(userId: Uuid, groupName: String, scopeType: String = "GLOBAL", scopeId: Uuid? = null) = transaction {
             val groupId = Groups.selectAll()
                 .where { Groups.name eq groupName }
                 .first()[Groups.id]
             UserGroupAssignments.insert {
                 it[UserGroupAssignments.userId] = userId
                 it[UserGroupAssignments.groupId] = groupId
-                it[UserGroupAssignments.scopeType] = "GLOBAL"
+                it[UserGroupAssignments.scopeType] = scopeType
+                it[UserGroupAssignments.scopeId] = scopeId
+            }
+        }
+
+        fun assignGlobalGroup(userId: Uuid, groupName: String) = assignGroup(userId, groupName)
+
+        fun assignCustomGroup(userId: Uuid, permission: String, scopeType: String = "GLOBAL", scopeId: Uuid? = null) {
+            val groupId = transaction {
+                val id = Groups.insert {
+                    it[Groups.name] = "custom-${Uuid.random()}"
+                    it[Groups.isSystem] = false
+                }[Groups.id]
+                GroupPermissions.insert {
+                    it[GroupPermissions.groupId] = id
+                    it[GroupPermissions.permission] = permission
+                }
+                id
+            }
+            transaction {
+                UserGroupAssignments.insert {
+                    it[UserGroupAssignments.userId] = userId
+                    it[UserGroupAssignments.groupId] = groupId
+                    it[UserGroupAssignments.scopeType] = scopeType
+                    it[UserGroupAssignments.scopeId] = scopeId
+                }
             }
         }
 
@@ -79,9 +106,58 @@ class AlertsRoutesTest :
             }[Nodes.id].let { Uuid.parse(it.toString()) }
         }
 
+        fun createNetwork(name: String): Uuid = transaction {
+            ServerNetworks.insert { it[ServerNetworks.name] = name }[ServerNetworks.id].value
+        }
+
+        fun createServer(nodeId: Uuid, networkId: Uuid?, name: String = "srv-${Uuid.random()}"): Uuid = transaction {
+            Servers.insert {
+                it[Servers.nodeId] = nodeId
+                it[Servers.networkId] = networkId
+                it[Servers.name] = name
+                it[Servers.displayName] = name
+                it[Servers.hostPort] = 25565
+                it[Servers.memoryMb] = 1024
+            }[Servers.id].value
+        }
+
+        fun createThresholdRow(scopeType: String, scopeId: Uuid): Uuid = transaction {
+            AlertThresholds.insert {
+                it[AlertThresholds.scopeType] = scopeType
+                it[AlertThresholds.scopeId] = scopeId
+                it[AlertThresholds.metric] = "cpu_percent"
+                it[AlertThresholds.thresholdValue] = 80.0
+            }[AlertThresholds.id].value
+        }
+
+        fun createEventRow(thresholdId: Uuid, message: String) = transaction {
+            AlertEvents.insert {
+                it[AlertEvents.thresholdId] = EntityID(thresholdId, AlertThresholds)
+                it[AlertEvents.message] = message
+            }
+        }
+
+        fun JsonObject.thresholdIds(): List<String> = (this["thresholds"] as JsonArray).map {
+            it.jsonObject["id"]!!.jsonPrimitive.content
+        }
+
+        fun JsonObject.thresholds(): List<JsonObject> = (this["thresholds"] as JsonArray).map { it.jsonObject }
+
+        fun JsonObject.eventMessages(): List<String> = (this["events"] as JsonArray).map {
+            it.jsonObject["message"]!!.jsonPrimitive.content
+        }
+
+        fun JsonObject.serverNames(): List<String> = (this["servers"] as JsonArray).map {
+            it.jsonObject["display_name"]!!.jsonPrimitive.content
+        }
+
+        fun JsonObject.nodeNames(): List<String> = (this["nodes"] as JsonArray).map {
+            it.jsonObject["display_name"]!!.jsonPrimitive.content
+        }
+
         // ── List thresholds ───────────────────────────────────────────────────────
 
-        test("list thresholds requires system-alerts") {
+        test("list thresholds requires alert permissions") {
             testApplication {
                 testApp { _ -> configureAlertsTest() }
                 val client = jsonClient()
@@ -329,6 +405,166 @@ class AlertsRoutesTest :
                 val events = res.body<JsonObject>()["events"]!!.jsonArray
                 events.size shouldBe 1
                 events[0].jsonObject["message"]!!.jsonPrimitive.content shouldBe "open"
+            }
+        }
+
+        // ── Scope-aware permissions ───────────────────────────────────────────────
+
+        test("network-scoped server.alerts sees only servers in that network") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val networkA = createNetwork("net-a")
+                val networkB = createNetwork("net-b")
+                val node = createNode()
+                val serverA = createServer(node, networkA, "alpha")
+                val serverB = createServer(node, networkB, "beta")
+                val thresholdA = createThresholdRow("SERVER", serverA)
+                val thresholdB = createThresholdRow("SERVER", serverB)
+                val nodeThreshold = createThresholdRow("NODE", node)
+                createEventRow(thresholdA, "event-a")
+                createEventRow(thresholdB, "event-b")
+                createEventRow(nodeThreshold, "event-node")
+
+                val userId = createUser("network-admin@example.com")
+                assignGroup(userId, "Server Admin", "NETWORK", networkA)
+                val token = tokenFor(userId)
+
+                val list = client.get("/api/alerts/thresholds") { header("Authorization", "Bearer $token") }
+                list.status shouldBe HttpStatusCode.OK
+                val body = list.body<JsonObject>()
+                body.thresholdIds() shouldContainExactlyInAnyOrder listOf(thresholdA.toString())
+                body.thresholds().single()["scope_name"]!!.jsonPrimitive.content shouldBe "alpha"
+                body.thresholds().single()["can_manage"]!!.jsonPrimitive.boolean shouldBe true
+
+                val events = client.get("/api/alerts/events") { header("Authorization", "Bearer $token") }
+                events.status shouldBe HttpStatusCode.OK
+                events.body<JsonObject>().eventMessages() shouldContainExactlyInAnyOrder listOf("event-a")
+
+                val scopes = client.get("/api/alerts/scopes") { header("Authorization", "Bearer $token") }
+                scopes.status shouldBe HttpStatusCode.OK
+                val scopeBody = scopes.body<JsonObject>()
+                scopeBody.serverNames() shouldContainExactlyInAnyOrder listOf("alpha")
+                scopeBody.nodeNames() shouldBe emptyList()
+            }
+        }
+
+        test("server-scoped server.alerts can only manage that server") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val node = createNode()
+                val network = createNetwork("net")
+                val serverA = createServer(node, network, "alpha")
+                val serverB = createServer(node, network, "beta")
+                val thresholdA = createThresholdRow("SERVER", serverA)
+                createThresholdRow("SERVER", serverB)
+
+                val userId = createUser("server-admin@example.com")
+                assignGroup(userId, "Server Admin", "SERVER", serverA)
+                val token = tokenFor(userId)
+
+                val list = client.get("/api/alerts/thresholds") { header("Authorization", "Bearer $token") }
+                list.body<JsonObject>().thresholdIds() shouldContainExactlyInAnyOrder listOf(thresholdA.toString())
+
+                val denied = client.post("/api/alerts/thresholds") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"scope_type":"SERVER","scope_id":"$serverB","metric":"ram_percent","threshold_value":80.0}""")
+                }
+                denied.status shouldBe HttpStatusCode.Forbidden
+
+                val allowed = client.post("/api/alerts/thresholds") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"scope_type":"SERVER","scope_id":"$serverA","metric":"ram_percent","threshold_value":80.0}""")
+                }
+                allowed.status shouldBe HttpStatusCode.Created
+
+                client.delete("/api/alerts/thresholds/$thresholdA") { header("Authorization", "Bearer $token") }
+                    .status shouldBe HttpStatusCode.NoContent
+            }
+        }
+
+        test("global server.alerts sees every server but no node thresholds") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val node = createNode()
+                val serverA = createServer(node, null, "alpha")
+                val serverB = createServer(node, null, "beta")
+                val thresholdA = createThresholdRow("SERVER", serverA)
+                val thresholdB = createThresholdRow("SERVER", serverB)
+                createThresholdRow("NODE", node)
+
+                val userId = createUser("global-admin@example.com")
+                assignGlobalGroup(userId, "Server Admin")
+                val token = tokenFor(userId)
+
+                val list = client.get("/api/alerts/thresholds") { header("Authorization", "Bearer $token") }
+                list.body<JsonObject>().thresholdIds() shouldContainExactlyInAnyOrder listOf(thresholdA.toString(), thresholdB.toString())
+
+                val denied = client.post("/api/alerts/thresholds") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"scope_type":"NODE","scope_id":"$node","metric":"ram_percent","threshold_value":80.0}""")
+                }
+                denied.status shouldBe HttpStatusCode.Forbidden
+
+                val scopes = client.get("/api/alerts/scopes") { header("Authorization", "Bearer $token") }
+                scopes.body<JsonObject>().nodeNames() shouldBe emptyList()
+            }
+        }
+
+        test("node.alerts sees and manages only node thresholds") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val node = createNode("node-alpha")
+                val server = createServer(node, null, "alpha")
+                val nodeThreshold = createThresholdRow("NODE", node)
+                val serverThreshold = createThresholdRow("SERVER", server)
+
+                val userId = createUser("node-alert-admin@example.com")
+                assignCustomGroup(userId, "node.alerts")
+                val token = tokenFor(userId)
+
+                val list = client.get("/api/alerts/thresholds") { header("Authorization", "Bearer $token") }
+                list.status shouldBe HttpStatusCode.OK
+                list.body<JsonObject>().thresholdIds() shouldContainExactlyInAnyOrder listOf(nodeThreshold.toString())
+
+                val createNodeThreshold = client.post("/api/alerts/thresholds") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"scope_type":"NODE","scope_id":"$node","metric":"ram_percent","threshold_value":80.0}""")
+                }
+                createNodeThreshold.status shouldBe HttpStatusCode.Created
+
+                val createServerThreshold = client.post("/api/alerts/thresholds") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"scope_type":"SERVER","scope_id":"$server","metric":"ram_percent","threshold_value":80.0}""")
+                }
+                createServerThreshold.status shouldBe HttpStatusCode.Forbidden
+
+                client.delete("/api/alerts/thresholds/$serverThreshold") { header("Authorization", "Bearer $token") }
+                    .status shouldBe HttpStatusCode.Forbidden
+
+                val scopes = client.get("/api/alerts/scopes") { header("Authorization", "Bearer $token") }
+                scopes.body<JsonObject>().nodeNames() shouldContainExactlyInAnyOrder listOf("node-alpha")
+                scopes.body<JsonObject>().serverNames() shouldBe emptyList()
+            }
+        }
+
+        test("users with no alert permission get 403 from scopes") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val userId = createUser("no-access@example.com")
+                assignGlobalGroup(userId, "Operator")
+                val token = tokenFor(userId)
+                client.get("/api/alerts/scopes") { header("Authorization", "Bearer $token") }
+                    .status shouldBe HttpStatusCode.Forbidden
             }
         }
     })

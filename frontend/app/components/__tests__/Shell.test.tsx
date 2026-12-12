@@ -18,9 +18,19 @@ import Shell from "../Shell";
 import {HealthProvider} from "@/lib/hooks/useHealth";
 import {refreshBrandingConfig, resetBrandingCache} from "@/lib/config";
 
-function useAuthAs(permissions: string[]) {
+function useAuthAs(
+    permissions: string[],
+    alertAccess?: {server_alerts: boolean; node_alerts: boolean},
+) {
     (vi.mocked(useAuth) as ReturnType<typeof vi.fn>).mockReturnValue({
-        user: {username: "admin", email: "admin@test", permissions},
+        user: {
+            username: "admin",
+            email: "admin@test",
+            permissions,
+            server_permissions: {},
+            network_permissions: {},
+            alert_access: alertAccess,
+        },
         logout: vi.fn(),
     });
 }
@@ -112,8 +122,8 @@ describe("Shell sidebar", () => {
         expect(screen.queryByText("Groups")).toBeNull();
     });
 
-    it("shows Alerts menu item with system.alerts", () => {
-        useAuthAs(["system.alerts"]);
+    it("shows Alerts menu item with server alert access", () => {
+        useAuthAs([], {server_alerts: true, node_alerts: false});
         render(
             <HealthProvider>
                 <Shell>content</Shell>
@@ -122,8 +132,18 @@ describe("Shell sidebar", () => {
         expect(screen.getByText("Alerts")).toBeTruthy();
     });
 
-    it("hides Alerts menu item without system.alerts", () => {
-        useAuthAs(["system.nodes"]);
+    it("shows Alerts menu item with node alert access", () => {
+        useAuthAs([], {server_alerts: false, node_alerts: true});
+        render(
+            <HealthProvider>
+                <Shell>content</Shell>
+            </HealthProvider>,
+        );
+        expect(screen.getByText("Alerts")).toBeTruthy();
+    });
+
+    it("hides Alerts menu item without alert access, even with system.nodes", () => {
+        useAuthAs(["system.nodes"], {server_alerts: false, node_alerts: false});
         render(
             <HealthProvider>
                 <Shell>content</Shell>

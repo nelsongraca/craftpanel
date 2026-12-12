@@ -15,9 +15,9 @@ private val systemGroups = mapOf(
         Permission.SERVER_RESTART, Permission.SERVER_FORCE_STOP, Permission.SERVER_CONFIGURE, Permission.SERVER_FILES, Permission.SERVER_MODS,
         Permission.SERVER_CONSOLE, Permission.SERVER_EXPORT, Permission.SERVER_BACKUP, Permission.SERVER_CRON,
         Permission.SERVER_EXPIRES, Permission.SERVER_DISABLE,
-        Permission.SERVER_VIEW,
+        Permission.SERVER_VIEW, Permission.SERVER_ALERTS,
         Permission.NETWORK_VIEW, Permission.NETWORK_CREATE, Permission.NETWORK_CONFIGURE, Permission.NETWORK_DELETE,
-        Permission.SYSTEM_ALERTS, Permission.SYSTEM_GROUPS
+        Permission.SYSTEM_GROUPS
     ).map { it.node },
     "Operator" to listOf(
         Permission.SERVER_RESTART,
@@ -57,7 +57,7 @@ fun seedSystemGroups() {
             Permission.NETWORK_CREATE.node,
             Permission.NETWORK_CONFIGURE.node,
             Permission.NETWORK_DELETE.node,
-            Permission.SYSTEM_ALERTS.node,
+            Permission.SERVER_ALERTS.node,
             Permission.SYSTEM_GROUPS.node
         )
     )

@@ -129,6 +129,16 @@ export const adminHandlers = [
     }),
 
     // ── Alerts ─────────────────────────────────────────────────────────────
+    http.get("/api/alerts/scopes", () =>
+        HttpResponse.json({
+            nodes: [fakeNode, fakeNode2].map((node) => ({
+                id: node.id,
+                display_name: node.display_name,
+            })),
+            servers: [],
+        })
+    ),
+
     http.get("/api/alerts/thresholds", () =>
         HttpResponse.json({thresholds: clone(fakeAlertThresholds)})
     ),
@@ -145,6 +155,8 @@ export const adminHandlers = [
             id: "threshold-new",
             scope_type: body.scope_type,
             scope_id: body.scope_id,
+            scope_name: null,
+            can_manage: true,
             metric: body.metric,
             threshold_value: body.threshold_value ?? null,
             threshold_state: body.threshold_state ?? null,

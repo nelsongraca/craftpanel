@@ -289,18 +289,20 @@ Argon2id, never plaintext.
 ### Permission nodes
 
 ```
-system.settings   system.users    system.nodes    system.groups   system.alerts
+system.settings   system.users    system.nodes    system.groups   node.alerts
 server.create     server.delete   server.start    server.stop
 server.force_stop server.restart  server.configure server.resources
 server.files      server.mods     server.console  server.export
 server.backup     server.cron     server.migrate  server.view
-server.expires    server.disable  server.dir_override
+server.expires    server.disable  server.dir_override server.alerts
 network.create    network.delete  network.configure network.view
 ```
 
 Wildcards supported at runtime (`*`, `server.*`, `system.*`). Only explicit nodes stored in DB. The API accepts only explicit nodes; wildcards exist only in seeded system groups and are expanded at check time. Permissions are **additive only** — no deny rules.
 
 `server.dir_override` overrides a server's data directory name (default = server id). It is deliberately **Super Admin-only** — seeded into no other system group (`*` covers Super Admin).
+
+`server.alerts` gates server alert visibility, management, and delivery, and is scopeable (GLOBAL = every server, NETWORK = servers in that network, SERVER = one server). `node.alerts` gates node alert visibility, management, and delivery and is global-only — `system.nodes` does **not** imply it. `system.alerts` was removed; existing grants were migrated to `server.alerts`.
 
 ### Assignment scopes
 
@@ -329,7 +331,7 @@ Always hits DB. Cache may be added later.
 | Group        | Permissions                                                                                        |
 |--------------|----------------------------------------------------------------------------------------------------|
 | Super Admin  | `*` (all)                                                                                          |
-| Server Admin | All except `system.settings`, `system.users`, `system.nodes`, `server.resources`, `server.migrate`, `server.dir_override` |
+| Server Admin | All except `system.settings`, `system.users`, `system.nodes`, `node.alerts`, `server.resources`, `server.migrate`, `server.dir_override` |
 | Operator     | `server.restart`, `server.console`, `server.view`, `server.backup`                                 |
 | Viewer       | `server.view`                                                                                      |
 

@@ -1,5 +1,8 @@
 package io.craftpanel.master.notifications
 
+import io.craftpanel.master.auth.Permission
+import io.craftpanel.master.auth.PermissionResolver
+import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.service.repo.PushSubscriptionRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +20,7 @@ import nl.martijndwars.webpush.Notification
 import nl.martijndwars.webpush.PushService
 import nl.martijndwars.webpush.Urgency
 import org.slf4j.LoggerFactory
+import kotlin.uuid.Uuid
 
 /** Abstraction over the actual push HTTP call so delivery/fan-out is unit-testable. */
 interface PushTransport {
@@ -96,19 +100,19 @@ class WebPushSender(
     suspend fun send(notification: AlertNotification) {
         val recipients = audienceResolver.resolve(notification)
         if (recipients.isEmpty()) return
-        val payload = json.encodeToString(WebPushPayload.serializer(), payloadFor(notification))
         supervisorScope {
             for (subscription in recipients) {
                 launch(Dispatchers.IO) {
                     concurrency.withPermit {
-                        deliver(subscription, payload, urgent = !notification.resolved)
+                        deliver(subscription, notification, urgent = !notification.resolved)
                     }
                 }
             }
         }
     }
 
-    private suspend fun deliver(subscription: PushSubscriptionRow, payload: String, urgent: Boolean) {
+    private suspend fun deliver(subscription: PushSubscriptionRow, notification: AlertNotification, urgent: Boolean) {
+        val payload = json.encodeToString(WebPushPayload.serializer(), payloadFor(notification, subscription.userId))
         val outcome = transport.send(subscription.endpoint, subscription.p256dh, subscription.auth, payload, urgent)
         when (outcome) {
             DeliveryOutcome.Success -> subscriptionRepository.recordSuccess(subscription.endpoint)
@@ -124,7 +128,7 @@ class WebPushSender(
         }
     }
 
-    private fun payloadFor(notification: AlertNotification): WebPushPayload {
+    private fun payloadFor(notification: AlertNotification, userId: Uuid): WebPushPayload {
         val title = if (notification.resolved) {
             "Resolved: ${notification.targetName}"
         } else {
@@ -133,10 +137,23 @@ class WebPushSender(
         return WebPushPayload(
             title = title,
             body = notification.message,
-            url = notification.urlPath,
+            url = clickThroughUrl(notification, userId),
             tag = "alert-${notification.eventId}",
             state = if (notification.resolved) "resolved" else "fired",
             eventId = notification.eventId
         )
+    }
+
+    /** Alert access does not imply page access; fall back to the alert list when the page would 403. */
+    private fun clickThroughUrl(notification: AlertNotification, userId: Uuid): String = when (notification.scope) {
+        ScopeType.SERVER -> if (PermissionResolver.hasPermission(userId, Permission.SERVER_VIEW, notification.scopeId, notification.networkId)) {
+            notification.urlPath
+        } else {
+            "/alerts"
+        }
+
+        ScopeType.NODE -> if (PermissionResolver.hasPermission(userId, Permission.SYSTEM_NODES)) notification.urlPath else "/alerts"
+
+        else -> "/alerts"
     }
 }

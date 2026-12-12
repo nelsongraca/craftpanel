@@ -47,15 +47,15 @@ class AlertAudienceResolverTest :
             }
         }
 
-        fun assignGlobalNodePermission(userId: Uuid) {
+        fun assignGlobalNodeAlertPermission(userId: Uuid) {
             val groupId = transaction {
                 val id = Groups.insert {
-                    it[Groups.name] = "Node Admin ${Uuid.random()}"
+                    it[Groups.name] = "Node Alert Admin ${Uuid.random()}"
                     it[Groups.isSystem] = false
                 }[Groups.id]
                 GroupPermissions.insert {
                     it[GroupPermissions.groupId] = id
-                    it[GroupPermissions.permission] = "system.nodes"
+                    it[GroupPermissions.permission] = "node.alerts"
                 }
                 id
             }
@@ -92,7 +92,7 @@ class AlertAudienceResolverTest :
             urlPath = "/alerts"
         )
 
-        test("server alerts reach users with system.alerts, not plain viewers") {
+        test("server alerts reach users with server.alerts, not plain viewers") {
             val serverAdmin = createUser("admin@example.com")
             val operator = createUser("operator@example.com")
             assignGlobalGroup(serverAdmin, "Server Admin")
@@ -103,11 +103,11 @@ class AlertAudienceResolverTest :
             resolver.resolve(notification(ScopeType.SERVER)).map { it.userId } shouldContainExactlyInAnyOrder listOf(serverAdmin)
         }
 
-        test("node alerts reach node admins but not server admins") {
+        test("node alerts reach node.alerts holders but not server admins") {
             val serverAdmin = createUser("admin@example.com")
             val nodeAdmin = createUser("node@example.com")
             assignGlobalGroup(serverAdmin, "Server Admin")
-            assignGlobalNodePermission(nodeAdmin)
+            assignGlobalNodeAlertPermission(nodeAdmin)
             subscribe(serverAdmin)
             subscribe(nodeAdmin)
 

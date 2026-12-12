@@ -2,12 +2,15 @@
 
 Base path: `/api/alerts`
 
-| Method | Path                      | Permission        | Description               |
-|--------|---------------------------|-------------------|---------------------------|
-| GET    | `/alerts/thresholds`      | `system.alerts` | List all alert thresholds |
-| POST   | `/alerts/thresholds`      | `system.alerts` | Create an alert threshold |
-| DELETE | `/alerts/thresholds/{id}` | `system.alerts` | Delete a threshold        |
-| GET    | `/alerts/events`          | `system.alerts` | List alert events         |
+| Method | Path                      | Permission                          | Description                          |
+|--------|---------------------------|-------------------------------------|--------------------------------------|
+| GET    | `/alerts/thresholds`      | `server.alerts` (scoped) or `node.alerts` | List alert thresholds visible to the caller |
+| POST   | `/alerts/thresholds`      | `server.alerts` (scoped) or `node.alerts` | Create an alert threshold            |
+| DELETE | `/alerts/thresholds/{id}` | `server.alerts` (scoped) or `node.alerts` | Delete a threshold                   |
+| GET    | `/alerts/events`          | `server.alerts` (scoped) or `node.alerts` | List visible alert events            |
+| GET    | `/alerts/scopes`          | `server.alerts` (scoped) or `node.alerts` | List nodes/servers the caller can configure |
+
+`server.alerts` is scopeable: a GLOBAL group assignment covers every server, a NETWORK assignment covers that network's servers, and a SERVER assignment covers one server. `node.alerts` is global-only. `system.nodes` governs node management and does not grant alert access.
 
 Node and server metrics are available via their respective endpoints — see [Nodes](nodes.md#get-nodesidmetrics) and [Servers](servers.md#get-serversidmetrics).
 
@@ -24,6 +27,8 @@ Node and server metrics are available via their respective endpoints — see [No
       "id": "<uuid>",
       "scope_type": "NODE",
       "scope_id": "<node-uuid>",
+      "scope_name": "node-1",
+      "can_manage": true,
       "metric": "ram_percent",
       "threshold_value": 90,
       "threshold_state": null,
@@ -33,6 +38,8 @@ Node and server metrics are available via their respective endpoints — see [No
       "id": "<uuid>",
       "scope_type": "SERVER",
       "scope_id": "<server-uuid>",
+      "scope_name": "Survival",
+      "can_manage": true,
       "metric": "server_health",
       "threshold_value": null,
       "threshold_state": "UNHEALTHY",
@@ -76,7 +83,7 @@ Fires when the metric equals the specified state string.
 
 **Response `201`:** threshold object.
 
-**Errors:** `422` if both or neither of `threshold_value` and `threshold_state` are provided.
+**Errors:** `422` if both or neither of `threshold_value` and `threshold_state` are provided; `403` if the caller lacks alert access to the target scope.
 
 ---
 

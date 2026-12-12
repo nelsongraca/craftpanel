@@ -15,7 +15,7 @@ class AlertEventsTest : BaseSystemTest() {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             val events = api.listAlertEvents()
-            val list = events["events"].orEmpty()
+            val list = events.events
             val matching = list.filter { it.thresholdId == thresholdId }
             if (matching.isNotEmpty()) return matching
             delay(pollMs)
@@ -28,7 +28,7 @@ class AlertEventsTest : BaseSystemTest() {
 
             should("return no events when no thresholds exist") {
                 val events = api.listAlertEvents()
-                val list = events["events"].orEmpty()
+                val list = events.events
                 list.shouldBeEmpty()
             }
 
@@ -124,12 +124,12 @@ class AlertEventsTest : BaseSystemTest() {
                 eventsB.isNotEmpty() shouldBe true
 
                 val allBefore = api.listAlertEvents()
-                val beforeList = allBefore["events"].orEmpty()
+                val beforeList = allBefore.events
 
                 api.deleteAlertThreshold(thresholdIdA)
 
                 val allAfter = api.listAlertEvents()
-                val afterList = allAfter["events"].orEmpty()
+                val afterList = allAfter.events
                 val eventsFromA = afterList.filter { it.thresholdId == thresholdIdA }
                 eventsFromA.shouldBeEmpty()
 

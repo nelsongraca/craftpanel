@@ -44,6 +44,12 @@ docker compose exec db pg_dump -U craftpanel craftpanel > craftpanel-backup-$(da
    docker compose logs -f master
    ```
 
+!!! note "Alert permission rename"
+    `system.alerts` was replaced by the scopeable `server.alerts`. Master renames existing group
+    grants on startup, preserving server-alert access at the same assignment scopes. Node alerts
+    now require the separate global `node.alerts` permission — grant it to any group that should
+    receive or manage node alerts (Super Admin already has it through `*`).
+
 `master`, `frontend`, and `agent` are all pinned by the same `IMAGE_VERSION`. To upgrade only the
 agents (for example, roll out a new agent without touching master), set the tag on the agent
 service or redeploy the agent container on each node with the new tag.

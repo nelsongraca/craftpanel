@@ -1,5 +1,6 @@
 package io.craftpanel.master.service
 
+import io.craftpanel.master.auth.AlertAccessResolver
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.service.repo.*
 import io.craftpanel.master.service.repo.impl.*
@@ -12,6 +13,8 @@ data class AlertThresholdResponse(
     val id: String,
     @SerialName("scope_type") val scopeType: ScopeType,
     @SerialName("scope_id") val scopeId: String,
+    @SerialName("scope_name") val scopeName: String?,
+    @SerialName("can_manage") val canManage: Boolean,
     val metric: String,
     @SerialName("threshold_value") val thresholdValue: Double? = null,
     @SerialName("threshold_state") val thresholdState: String? = null,
@@ -36,59 +39,145 @@ data class CreateAlertThresholdRequest(
     @SerialName("threshold_state") val thresholdState: String? = null
 )
 
+@Serializable
+data class AlertScopeNode(val id: String, @SerialName("display_name") val displayName: String)
+
+@Serializable
+data class AlertScopeServer(val id: String, @SerialName("display_name") val displayName: String, @SerialName("network_id") val networkId: String? = null)
+
+/** The scopes the caller may create thresholds in. Empty lists mean "nothing to manage". */
+@Serializable
+data class AlertScopeTargetsResponse(val nodes: List<AlertScopeNode>, val servers: List<AlertScopeServer>)
+
 class AlertService(private val alertRepository: AlertRepository, private val nodeRepository: NodeRepository, private val serverRepository: ServerRepository) {
 
-    fun listThresholds(scopeType: String?, scopeId: Uuid?): List<AlertThresholdResponse> = alertRepository.listThresholds(scopeType, scopeId)
-        .map { it.toResponse() }
+    fun listThresholds(userId: Uuid, scopeType: String?, scopeId: Uuid?): List<AlertThresholdResponse> {
+        val access = access(userId)
+        val rows = alertRepository.listThresholds(scopeType, scopeId)
+            .filter { access.canRead(it.scopeType, it.scopeId) }
+        val nodeNames = namesForNodes(rows)
+        val serverNames = namesForServers(rows)
+        return rows.map { row ->
+            row.toResponse(
+                scopeName = scopeName(row.scopeType, row.scopeId, nodeNames, serverNames),
+                canManage = access.canRead(row.scopeType, row.scopeId)
+            )
+        }
+    }
 
-    fun createThreshold(req: CreateAlertThresholdRequest): AlertThresholdResponse {
+    fun createThreshold(userId: Uuid, req: CreateAlertThresholdRequest): AlertThresholdResponse {
         if ((req.thresholdValue == null) == (req.thresholdState == null)) {
             throw UnprocessableException("Exactly one of threshold_value or threshold_state must be provided")
         }
         if (req.scopeType != ScopeType.NODE && req.scopeType != ScopeType.SERVER) {
             throw UnprocessableException("scope_type must be NODE or SERVER")
         }
-        val scopeKotlinId = runCatching {
-            Uuid.parse(req.scopeId)
-        }.getOrNull()
+        val scopeKotlinId = runCatching { Uuid.parse(req.scopeId) }.getOrNull()
             ?: throw UnprocessableException("Invalid scope_id")
+        val access = access(userId)
+        val allowed = when (req.scopeType) {
+            ScopeType.NODE -> access.nodeAlerts
+            ScopeType.SERVER -> access.canManageServer(scopeKotlinId)
+        }
+        if (!allowed) throw ForbiddenException("Insufficient alert permissions for this scope")
+
         val scopeExists = when (req.scopeType) {
             ScopeType.NODE -> nodeRepository.findById(scopeKotlinId) != null
             ScopeType.SERVER -> serverRepository.findById(scopeKotlinId) != null
         }
         if (!scopeExists) throw UnprocessableException("scope_id does not reference an existing ${req.scopeType.name.lowercase()}")
-        return alertRepository.createThreshold(
+
+        val row = alertRepository.createThreshold(
             scopeType = req.scopeType.name,
             scopeId = scopeKotlinId,
             metric = req.metric,
             thresholdValue = req.thresholdValue,
             thresholdState = req.thresholdState
         )
-            .toResponse()
+        return row.toResponse(
+            scopeName = scopeName(row.scopeType, row.scopeId, namesForNodes(listOf(row)), namesForServers(listOf(row))),
+            canManage = true
+        )
     }
 
-    fun deleteThreshold(id: Uuid) {
-        if (alertRepository.findThresholdById(id) == null) throw NotFoundException("Threshold not found")
+    fun deleteThreshold(userId: Uuid, id: Uuid) {
+        val row = alertRepository.findThresholdById(id) ?: throw NotFoundException("Threshold not found")
+        if (!access(userId).canRead(row.scopeType, row.scopeId)) {
+            throw ForbiddenException("Insufficient alert permissions for this threshold")
+        }
         alertRepository.deleteThreshold(id)
     }
 
-    fun listEvents(scopeType: String?, scopeId: Uuid?, activeOnly: Boolean): List<AlertEventResponse> {
-        val thresholdIds = if (scopeType != null || scopeId != null) {
-            val thresholds = alertRepository.listThresholds(scopeType, scopeId)
-            thresholds.map { it.id }
-                .takeIf { it.isNotEmpty() } ?: return emptyList()
-        } else {
-            null
-        }
-        return alertRepository.listEvents(thresholdIds, activeOnly)
+    fun listEvents(userId: Uuid, scopeType: String?, scopeId: Uuid?, activeOnly: Boolean): List<AlertEventResponse> {
+        val access = access(userId)
+        val visibleThresholds = alertRepository.listThresholds(scopeType, scopeId)
+            .filter { access.canRead(it.scopeType, it.scopeId) }
+        if (visibleThresholds.isEmpty()) return emptyList()
+        return alertRepository.listEvents(visibleThresholds.map { it.id }, activeOnly)
             .map { it.toResponse() }
+    }
+
+    fun listScopes(userId: Uuid): AlertScopeTargetsResponse {
+        val access = access(userId)
+        val nodes = if (access.nodeAlerts) {
+            nodeRepository.listAll()
+                .map { AlertScopeNode(it.id.toString(), it.displayName.ifBlank { it.hostname }) }
+                .sortedBy { it.displayName.lowercase() }
+        } else {
+            emptyList()
+        }
+        val servers = if (access.globalServerAlerts) {
+            serverRepository.listAll()
+        } else if (access.serverIds.isNotEmpty()) {
+            serverRepository.listIds(access.serverIds.toList())
+        } else {
+            emptyList()
+        }
+        return AlertScopeTargetsResponse(
+            nodes = nodes,
+            servers = servers
+                .map { AlertScopeServer(it.id.toString(), it.displayName.ifBlank { it.name }, it.networkId?.toString()) }
+                .sortedBy { it.displayName.lowercase() }
+        )
+    }
+
+    private fun access(userId: Uuid): AlertAccessResolver.AlertAccess {
+        val access = AlertAccessResolver.resolve(userId)
+        if (!access.any()) throw ForbiddenException("Insufficient alert permissions")
+        return access
+    }
+
+    private fun namesForNodes(rows: List<AlertThresholdRow>): Map<Uuid, String> {
+        val ids = rows.filter { it.scopeType == ScopeType.NODE.name }
+            .map { it.scopeId }
+            .distinct()
+        if (ids.isEmpty()) return emptyMap()
+        return nodeRepository.listByIds(ids)
+            .associate { it.id to it.displayName.ifBlank { it.hostname } }
+    }
+
+    private fun namesForServers(rows: List<AlertThresholdRow>): Map<Uuid, String> {
+        val ids = rows.filter { it.scopeType == ScopeType.SERVER.name }
+            .map { it.scopeId }
+            .distinct()
+        if (ids.isEmpty()) return emptyMap()
+        return serverRepository.listIds(ids)
+            .associate { it.id to it.displayName.ifBlank { it.name } }
+    }
+
+    private fun scopeName(scopeType: String, scopeId: Uuid, nodeNames: Map<Uuid, String>, serverNames: Map<Uuid, String>): String? = when (scopeType) {
+        ScopeType.NODE.name -> nodeNames[scopeId]
+        ScopeType.SERVER.name -> serverNames[scopeId]
+        else -> null
     }
 }
 
-private fun AlertThresholdRow.toResponse() = AlertThresholdResponse(
+private fun AlertThresholdRow.toResponse(scopeName: String?, canManage: Boolean) = AlertThresholdResponse(
     id = id.toString(),
     scopeType = ScopeType.valueOf(scopeType),
     scopeId = scopeId.toString(),
+    scopeName = scopeName,
+    canManage = canManage,
     metric = metric,
     thresholdValue = thresholdValue,
     thresholdState = thresholdState,

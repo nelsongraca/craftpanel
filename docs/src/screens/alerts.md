@@ -7,6 +7,9 @@ notifications from **Account → Notifications**, and through per-network outbou
 from **Networks → Notifications** (Discord, Slack, Gotify, ntfy, or a generic webhook). See
 [Notifications](../data-model/notifications.md).
 
+Visibility is scoped: `server.alerts` (global, network, or server) controls server thresholds/events,
+and global `node.alerts` controls node thresholds/events. `system.nodes` does not grant alert access.
+
 <style>
 .cp-panel { border: 1px solid var(--md-default-fg-color--lightest); border-radius: 6px; overflow: hidden; margin-bottom: 16px; }
 .cp-panel-header { background: var(--md-default-fg-color--lightest); padding: 10px 14px; font-size: 13px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }

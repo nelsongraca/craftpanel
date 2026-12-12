@@ -25,6 +25,7 @@ export interface AuthUser {
     permissions: string[];
     server_permissions: Record<string, string[]>;
     network_permissions: Record<string, string[]>;
+    alert_access?: {server_alerts: boolean; node_alerts: boolean};
     totp_enabled: boolean;
     must_change_password: boolean;
 }
@@ -38,6 +39,7 @@ function toAuthUser(me: MeResponse): AuthUser {
         permissions: me.permissions,
         server_permissions: me.server_permissions,
         network_permissions: me.network_permissions,
+        alert_access: me.alert_access,
         totp_enabled: me.totp_enabled,
         must_change_password: me.must_change_password ?? false,
     };
