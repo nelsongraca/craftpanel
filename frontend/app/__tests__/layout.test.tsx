@@ -16,10 +16,14 @@ import {THEME_CHROME_COLORS} from "@/lib/theme";
 // RootLayout renders <html>; jsdom's render container is a <div>, which React flags.
 beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {});
+    // jsdom 31.2+ implements matchMedia and defaults to a light OS. These tests exercise the
+    // documented "no media query available" fallback, so remove it explicitly.
+    vi.stubGlobal("matchMedia", undefined);
 });
 
 afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
 });
 
 describe("RootLayout", () => {

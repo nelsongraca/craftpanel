@@ -23,12 +23,16 @@ jobs:
   ci:
     name: CI (tag)
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
     uses: ./.github/workflows/ci.yml
     secrets: inherit
 
   system-tests:
     name: System Tests (tag)
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
     uses: ./.github/workflows/system.yml
     secrets: inherit
 
