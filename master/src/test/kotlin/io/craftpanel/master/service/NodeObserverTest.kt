@@ -98,9 +98,9 @@ class NodeObserverTest :
                 .map { it[ServerStatusEvents.status] }
         }
 
-        fun observer(events: MutableSharedFlow<AgentEvent>) = NodeObserver(
+        fun observer(events: MutableSharedFlow<AgentEvent>, emit: suspend (AgentEvent) -> Unit = {}) = NodeObserver(
             agentEvents = events,
-            emitAgentEvent = {},
+            emitAgentEvent = emit,
             serverRepository = repos.serverRepository,
             nodeRepository = nodeRepository,
             containerMetricsRepository = repos.containerMetricsRepository,
@@ -250,6 +250,46 @@ class NodeObserverTest :
                 delay(50.milliseconds)
 
                 historyStatuses() shouldBe listOf("STOPPED", "STARTING", "HEALTHY")
+                job.cancel()
+            }
+        }
+
+        // ── Crash-loop (server_health) alerts ───────────────────────────────
+
+        test("a CRASH_LOOPED report fires the configured server_health alert") {
+            runTest {
+                alertRepository.createThreshold("SERVER", serverId, AlertEvaluator.SERVER_HEALTH_METRIC, null, "CRASH_LOOPED")
+                val emitted = mutableListOf<AgentEvent>()
+                val events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 16)
+                val job = observer(events) { emitted += it }.start(this)
+                delay(50.milliseconds)
+
+                events.emit(AgentEvent.ServerStatusEvent(serverId.toString(), ServerStatus.CRASH_LOOPED))
+                delay(50.milliseconds)
+
+                val alert = emitted.filterIsInstance<AgentEvent.AlertFiredEvent>().single()
+                alert.metric shouldBe AlertEvaluator.SERVER_HEALTH_METRIC
+                alert.message shouldBe "Server $serverId: server_health = CRASH_LOOPED"
+                alert.resolvedAt shouldBe null
+                job.cancel()
+            }
+        }
+
+        test("recovering from CRASH_LOOPED resolves the open alert") {
+            runTest {
+                alertRepository.createThreshold("SERVER", serverId, AlertEvaluator.SERVER_HEALTH_METRIC, null, "CRASH_LOOPED")
+                val emitted = mutableListOf<AgentEvent>()
+                val events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 16)
+                val job = observer(events) { emitted += it }.start(this)
+                delay(50.milliseconds)
+
+                events.emit(AgentEvent.ServerStatusEvent(serverId.toString(), ServerStatus.CRASH_LOOPED))
+                delay(50.milliseconds)
+                events.emit(AgentEvent.ServerStatusEvent(serverId.toString(), ServerStatus.STARTING))
+                delay(50.milliseconds)
+
+                val resolved = emitted.filterIsInstance<AgentEvent.AlertFiredEvent>().last()
+                resolved.resolvedAt shouldNotBe null
                 job.cancel()
             }
         }

@@ -111,7 +111,7 @@ class NodeObserver(
         }
     }
 
-    private fun persistServerStatus(event: AgentEvent.ServerStatusEvent) {
+    private suspend fun persistServerStatus(event: AgentEvent.ServerStatusEvent) {
         val serverId = parseUuid(event.serverId) ?: return
         val now = clock.now()
         transaction {
@@ -139,6 +139,16 @@ class NodeObserver(
                     }
                 }
         }
+        // A crash loop is an alertable state, not just a UI badge: `server_health` thresholds fire
+        // here and resolve on the next different report. Idempotent, so the agent's periodic
+        // re-assertion of CRASH_LOOPED cannot open duplicate events.
+        alertEvaluator.evaluateState(
+            ScopeType.SERVER,
+            serverId,
+            "Server ${event.serverId}",
+            AlertEvaluator.SERVER_HEALTH_METRIC,
+            event.status.name
+        ).forEach { emitAgentEvent(it) }
     }
 
     private fun persistPlayerUpdate(event: AgentEvent.PlayerUpdateEvent) {

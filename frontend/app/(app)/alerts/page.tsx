@@ -29,7 +29,14 @@ async function loadThresholds() {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-const METRICS = ["cpu_percent", "ram_percent", "net_in_bytes", "net_out_bytes", "disk_used_percent"];
+const METRICS = ["cpu_percent", "ram_percent", "net_in_bytes", "net_out_bytes", "disk_used_percent", "server_health"];
+
+/**
+ * `server_health` is a state metric: it matches the agent-reported server status, which is how a
+ * crash loop alerts (state = CRASH_LOOPED). Numeric thresholds never evaluate it.
+ */
+const SERVER_HEALTH_METRIC = "server_health";
+const SERVER_STATUSES = ["STOPPED", "STARTING", "HEALTHY", "STOPPING", "UNHEALTHY", "CRASH_LOOPED"];
 
 // ── Columns ───────────────────────────────────────────────────────────────────
 
@@ -153,6 +160,23 @@ function CreateThresholdModal({
     function handleScopeTypeChange(t: "NODE" | "SERVER") {
         setScopeType(t);
         setScopeId("");
+        // server_health only exists per server; a node-scoped state threshold would never evaluate.
+        if (t === "NODE" && metric === SERVER_HEALTH_METRIC) {
+            setMetric(METRICS[0]);
+            setValueType("numeric");
+        }
+    }
+
+    function handleMetricChange(m: string) {
+        setMetric(m);
+        if (m === SERVER_HEALTH_METRIC) {
+            setValueType("state");
+            setThresholdState("CRASH_LOOPED");
+            if (scopeType !== "SERVER") {
+                setScopeType("SERVER");
+                setScopeId("");
+            }
+        }
     }
 
     function handleClose() {
@@ -236,7 +260,7 @@ function CreateThresholdModal({
                             fieldSize="sm"
                             className="w-full"
                             value={metric}
-                            onChange={(e) => setMetric(e.target.value)}
+                            onChange={(e) => handleMetricChange(e.target.value)}
                         >
                             {METRICS.map((m) => (
                                 <option key={m} value={m}>
@@ -246,26 +270,28 @@ function CreateThresholdModal({
                         </SelectField>
                     </div>
 
-                    <div className="space-y-1">
-                        <label className="font-heading text-xs font-bold tracking-wider text-text-muted uppercase">
-                            Trigger Type
-                        </label>
-                        <div className="flex gap-2">
-                            {(["numeric", "state"] as const).map((t) => (
-                                <button
-                                    key={t}
-                                    onClick={() => setValueType(t)}
-                                    className={`flex-1 rounded border py-1.5 font-heading text-xs font-bold tracking-wider uppercase transition-colors ${
-                                        valueType === t
-                                            ? "border-accent bg-accent/10 text-accent"
-                                            : "border-border text-text-muted hover:text-text-primary"
-                                    }`}
-                                >
-                                    {t}
-                                </button>
-                            ))}
+                    {metric !== SERVER_HEALTH_METRIC && (
+                        <div className="space-y-1">
+                            <label className="font-heading text-xs font-bold tracking-wider text-text-muted uppercase">
+                                Trigger Type
+                            </label>
+                            <div className="flex gap-2">
+                                {(["numeric", "state"] as const).map((t) => (
+                                    <button
+                                        key={t}
+                                        onClick={() => setValueType(t)}
+                                        className={`flex-1 rounded border py-1.5 font-heading text-xs font-bold tracking-wider uppercase transition-colors ${
+                                            valueType === t
+                                                ? "border-accent bg-accent/10 text-accent"
+                                                : "border-border text-text-muted hover:text-text-primary"
+                                        }`}
+                                    >
+                                        {t}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
-                    </div>
+                    )}
 
                     {valueType === "numeric" ? (
                         <div className="space-y-1">
@@ -285,12 +311,33 @@ function CreateThresholdModal({
                             <label className="font-heading text-xs font-bold tracking-wider text-text-muted uppercase">
                                 Threshold State
                             </label>
-                            <input
-                                value={thresholdState}
-                                onChange={(e) => setThresholdState(e.target.value)}
-                                placeholder="UNHEALTHY"
-                                className="w-full rounded border border-border bg-bg px-2.5 py-1.5 font-mono text-xs text-text-primary focus:border-accent focus:outline-none"
-                            />
+                            {metric === SERVER_HEALTH_METRIC ? (
+                                <>
+                                    <SelectField
+                                        surface="bg"
+                                        fieldSize="sm"
+                                        className="w-full"
+                                        value={thresholdState}
+                                        onChange={(e) => setThresholdState(e.target.value)}
+                                    >
+                                        {SERVER_STATUSES.map((s) => (
+                                            <option key={s} value={s}>
+                                                {s}
+                                            </option>
+                                        ))}
+                                    </SelectField>
+                                    <p className="text-xs text-text-muted">
+                                        Fires when the server reports this status. Use CRASH_LOOPED to alert on a crash loop.
+                                    </p>
+                                </>
+                            ) : (
+                                <input
+                                    value={thresholdState}
+                                    onChange={(e) => setThresholdState(e.target.value)}
+                                    placeholder="UNHEALTHY"
+                                    className="w-full rounded border border-border bg-bg px-2.5 py-1.5 font-mono text-xs text-text-primary focus:border-accent focus:outline-none"
+                                />
+                            )}
                         </div>
                     )}
                 </div>

@@ -413,6 +413,56 @@ describe("AlertsPage", () => {
             expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
             expect(screen.getByDisplayValue("UNHEALTHY")).toBeInTheDocument();
         });
+
+        it("server_health is a server-scoped state threshold (crash-loop alert)", async () => {
+            vi.mocked(createAlertThreshold).mockResolvedValue({
+                data: threshold({
+                    id: "th-loop",
+                    scope_type: "SERVER",
+                    scope_id: "s1",
+                    metric: "server_health",
+                    threshold_value: null,
+                    threshold_state: "CRASH_LOOPED",
+                }),
+            } as never);
+
+            await renderWith({
+                thresholds: [],
+                events: [],
+                permissions: ["system.alerts"],
+                servers: [{id: "s1", display_name: "Server 1"}],
+            });
+
+            const user = userEvent.setup();
+            await user.click(screen.getByRole("button", {name: /New Threshold/i}));
+            await waitFor(() => {
+                expect(screen.getByText("New Alert Threshold")).toBeInTheDocument();
+            });
+
+            // Metric is the third combobox: scope type, scope entity, metric.
+            await selectComboboxOption(user, screen.getAllByRole("combobox")[2], "server_health");
+
+            // Selecting it moves the scope to SERVER and removes the numeric trigger (it would
+            // never evaluate a state metric).
+            expect(screen.queryByRole("button", {name: "numeric"})).not.toBeInTheDocument();
+            expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+            expect(screen.getByDisplayValue("CRASH_LOOPED")).toBeInTheDocument();
+
+            await selectComboboxOption(user, screen.getAllByRole("combobox")[1], "Server 1");
+            await user.click(screen.getByRole("button", {name: "Create"}));
+
+            await waitFor(() => {
+                expect(createAlertThreshold).toHaveBeenCalledWith({
+                    body: expect.objectContaining({
+                        scope_type: "SERVER",
+                        scope_id: "s1",
+                        metric: "server_health",
+                        threshold_state: "CRASH_LOOPED",
+                    }),
+                });
+            });
+            expect(vi.mocked(createAlertThreshold).mock.calls[0][0]?.body).not.toHaveProperty("threshold_value");
+        });
     });
 
     describe("Permission gating", () => {

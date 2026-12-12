@@ -107,4 +107,69 @@ class AlertEvaluatorTest :
 
             evaluator(repo).evaluate(ScopeType.NODE, nodeId, "Node $nodeId", mapOf("cpu_percent" to 80.0)).size shouldBe 0
         }
+
+        // ── state thresholds (server_health) ──────────────────────────────────
+
+        test("fires a state alert when the reported status matches the configured state") {
+            val repo = FakeAlertRepository()
+            val serverId = Uuid.random()
+            val threshold = repo.createThreshold(ScopeType.SERVER.name, serverId, "server_health", null, "CRASH_LOOPED")
+
+            val fired = evaluator(repo).evaluateState(
+                ScopeType.SERVER,
+                serverId,
+                "Server $serverId",
+                AlertEvaluator.SERVER_HEALTH_METRIC,
+                "CRASH_LOOPED"
+            )
+
+            fired.size shouldBe 1
+            fired[0].thresholdId shouldBe threshold.id.toString()
+            fired[0].metric shouldBe "server_health"
+            fired[0].message shouldBe "Server $serverId: server_health = CRASH_LOOPED"
+            fired[0].resolvedAt shouldBe null
+            repo.findOpenEvent(threshold.id) shouldNotBe null
+        }
+
+        test("a re-asserted matching state does not open a duplicate event") {
+            val repo = FakeAlertRepository()
+            val serverId = Uuid.random()
+            repo.createThreshold(ScopeType.SERVER.name, serverId, "server_health", null, "CRASH_LOOPED")
+            val ev = evaluator(repo)
+
+            ev.evaluateState(ScopeType.SERVER, serverId, "Server $serverId", "server_health", "CRASH_LOOPED").size shouldBe 1
+            // The agent re-asserts CRASH_LOOPED on every reconcile sweep.
+            ev.evaluateState(ScopeType.SERVER, serverId, "Server $serverId", "server_health", "CRASH_LOOPED").size shouldBe 0
+        }
+
+        test("a different state resolves the open crash-loop alert") {
+            val repo = FakeAlertRepository()
+            val serverId = Uuid.random()
+            val threshold = repo.createThreshold(ScopeType.SERVER.name, serverId, "server_health", null, "CRASH_LOOPED")
+            val ev = evaluator(repo)
+
+            ev.evaluateState(ScopeType.SERVER, serverId, "Server $serverId", "server_health", "CRASH_LOOPED")
+            val resolved = ev.evaluateState(ScopeType.SERVER, serverId, "Server $serverId", "server_health", "STARTING")
+
+            resolved.size shouldBe 1
+            resolved[0].message shouldBe "Server $serverId: server_health no longer CRASH_LOOPED"
+            resolved[0].resolvedAt shouldBe fixedInstant.toString()
+            repo.findOpenEvent(threshold.id) shouldBe null
+        }
+
+        test("state thresholds are evaluated only by evaluateState, never as numeric") {
+            val repo = FakeAlertRepository()
+            val serverId = Uuid.random()
+            repo.createThreshold(ScopeType.SERVER.name, serverId, "server_health", null, "CRASH_LOOPED")
+
+            evaluator(repo).evaluate(ScopeType.SERVER, serverId, "Server $serverId", mapOf("server_health" to 1.0)).size shouldBe 0
+        }
+
+        test("numeric thresholds are not evaluated as state") {
+            val repo = FakeAlertRepository()
+            val serverId = Uuid.random()
+            repo.createThreshold(ScopeType.SERVER.name, serverId, "server_health", 1.0, null)
+
+            evaluator(repo).evaluateState(ScopeType.SERVER, serverId, "Server $serverId", "server_health", "CRASH_LOOPED").size shouldBe 0
+        }
     })
