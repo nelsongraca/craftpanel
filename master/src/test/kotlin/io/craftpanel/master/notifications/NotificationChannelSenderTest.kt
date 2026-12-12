@@ -77,7 +77,7 @@ class NotificationChannelSenderTest :
             val sender = NotificationChannelSender(cipher, json, client, retryDelaysMs = listOf(0, 0))
             val outcome = sender.send(channel(), notification())
             outcome.shouldBeInstanceOf<DeliveryOutcome.Failure>()
-            (outcome as DeliveryOutcome.Failure).retryable shouldBe false
+            outcome.retryable shouldBe false
             attempts shouldBe 1
         }
 

@@ -1,7 +1,12 @@
 package io.craftpanel.master.notifications
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldStartWith
+import nl.martijndwars.webpush.Encoding
+import nl.martijndwars.webpush.Notification
+import nl.martijndwars.webpush.PushService
 
 class WebPushCryptoTest :
     FunSpec({
@@ -23,5 +28,28 @@ class WebPushCryptoTest :
         test("rejects malformed keys without throwing") {
             WebPushCrypto.verifyPair("not-a-key", "also-not-a-key") shouldBe false
             WebPushCrypto.isValidPublicKey("not-a-key") shouldBe false
+        }
+
+        test("prepares a VAPID request with the patched jose4j") {
+            // Exercises the jose4j 0.9.x upgrade without a network call: VAPID signing + payload
+            // encryption happen inside preparePost().
+            WebPushCrypto.ensureProvider()
+            val serverKeys = WebPushCrypto.generate()
+            val clientKeys = WebPushCrypto.generate()
+            val auth = WebPushCrypto.base64Url(ByteArray(16) { 7 })
+            val service = PushService(serverKeys.publicKey, serverKeys.privateKey, "mailto:test@example.com")
+            val notification = Notification(
+                "https://fcm.googleapis.com/fcm/send/abc",
+                clientKeys.publicKey,
+                auth,
+                """{"title":"test"}"""
+            )
+
+            val post = service.preparePost(notification, Encoding.AES128GCM)
+
+            post.getFirstHeader("Authorization").shouldNotBeNull()
+                .value shouldStartWith "vapid t="
+            post.getFirstHeader("Content-Encoding").shouldNotBeNull()
+                .value shouldBe "aes128gcm"
         }
     })

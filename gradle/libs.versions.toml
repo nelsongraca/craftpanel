@@ -40,6 +40,7 @@ ktlint = "1.8.0"
 tomlj = "2.2.0"
 samstevens-totp = "1.7.1"
 web-push = "5.1.2"
+jose4j = "0.9.7"
 
 [libraries]
 # Ktor server
@@ -138,6 +139,7 @@ gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 tomlj = { module = "org.tomlj:tomlj", version.ref = "tomlj" }
 totp = { module = "dev.samstevens.totp:totp", version.ref = "samstevens-totp" }
 web-push = { module = "nl.martijndwars:web-push", version.ref = "web-push" }
+jose4j = { module = "org.bitbucket.b_c:jose4j", version.ref = "jose4j" }
 
 # Kover (standalone agent + CLI for Docker-based coverage)
 kover-jvm-agent = { module = "org.jetbrains.kotlinx:kover-jvm-agent", version.ref = "kover" }

@@ -43,9 +43,14 @@ dependencies {
     implementation(libs.schema.kenerator.swagger)
     // Web Push (VAPID + RFC 8291 payload encryption). Its bundled bcprov-jdk15on is excluded in
     // favour of the bcprov-jdk18on already on the classpath — same package names, newer provider.
+    // async-http-client is only used by the library's PushAsyncService; our blocking PushService
+    // uses Apache HttpClient instead, so exclude the unused (and vulnerable) transitive client.
     implementation(libs.web.push) {
         exclude(group = "org.bouncycastle", module = "bcprov-jdk15on")
+        exclude(group = "org.asynchttpclient", module = "async-http-client")
     }
+    // web-push declares jose4j 0.7.9; force the patched 0.9.x line used for VAPID JWT signing.
+    implementation(libs.jose4j)
     implementation(libs.cron.utils)
     implementation(libs.bcprov.jdk18on)
     implementation(libs.bcpkix.jdk18on)
