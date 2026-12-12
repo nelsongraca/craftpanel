@@ -85,6 +85,7 @@ nav:
           - Backups: data-model/backups.md
           - Migrations: data-model/migrations.md
           - Alerts: data-model/alerts.md
+          - Notifications: data-model/notifications.md
           - System Settings: data-model/system-settings.md
       - API Reference:
           - Overview: api/index.md

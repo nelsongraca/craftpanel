@@ -2,6 +2,11 @@
 
 Alert thresholds configuration and event log.
 
+Firings and resolutions are delivered in three ways: live in the panel, as browser/Web Push
+notifications from **Account → Notifications**, and through per-network outbound channels configured
+from **Networks → Notifications** (Discord, Slack, Gotify, ntfy, or a generic webhook). See
+[Notifications](../data-model/notifications.md).
+
 <style>
 .cp-panel { border: 1px solid var(--md-default-fg-color--lightest); border-radius: 6px; overflow: hidden; margin-bottom: 16px; }
 .cp-panel-header { background: var(--md-default-fg-color--lightest); padding: 10px 14px; font-size: 13px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }

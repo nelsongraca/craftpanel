@@ -2,8 +2,9 @@
 
 import {useRef, useState} from "react";
 import Link from "next/link";
-import {Download, Pencil, Plus, Trash2, Upload} from "lucide-react";
+import {Bell, Download, Pencil, Plus, Trash2, Upload} from "lucide-react";
 import PageHeader from "@/app/components/PageHeader";
+import {NetworkNotificationsDialog} from "@/components/notifications/NetworkNotificationsDialog";
 import {
     createNetwork,
     deleteNetwork,
@@ -134,6 +135,7 @@ export default function NetworksPage() {
     const canCreate = hasPermission(user?.permissions ?? [], "network.create");
     const [showCreate, setShowCreate] = useState(false);
     const [editing, setEditing] = useState<Network | null>(null);
+    const [notifyNetwork, setNotifyNetwork] = useState<Network | null>(null);
     const {confirm, dialog} = useConfirmDialog();
     const [showImport, setShowImport] = useState(false);
     const [nodes, setNodes] = useState<Node[]>([]);
@@ -297,6 +299,13 @@ export default function NetworksPage() {
                                         onClick={() => setEditing(n)}
                                     />
                                 )}
+                                {hasPermission(perms, "network.configure") && (
+                                    <IconActionButton
+                                        icon={<Bell size={13} />}
+                                        label="Notifications"
+                                        onClick={() => setNotifyNetwork(n)}
+                                    />
+                                )}
                                 {hasPermission(perms, "network.delete") && (
                                     <IconActionButton
                                         icon={<Trash2 size={13} />}
@@ -344,6 +353,10 @@ export default function NetworksPage() {
                         />
                     </DialogContent>
                 </Dialog>
+            )}
+
+            {notifyNetwork && (
+                <NetworkNotificationsDialog network={notifyNetwork} onClose={() => setNotifyNetwork(null)} />
             )}
 
             {dialog}

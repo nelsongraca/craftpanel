@@ -36,6 +36,9 @@ class DashboardService(
         canViewServer = { serverId, networkId ->
             permissionResolver.hasPermission(userId, Permission.SERVER_VIEW, serverId, networkId)
         },
+        canManageServerAlerts = { serverId, networkId ->
+            permissionResolver.hasPermission(userId, Permission.SYSTEM_ALERTS, serverId, networkId)
+        },
         serverNetworkId = { serverId ->
             val kId = runCatching { Uuid.parse(serverId) }.getOrNull()
             kId?.let { serverRepository.findById(it)?.networkId }

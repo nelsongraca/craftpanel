@@ -22,9 +22,10 @@ CraftPanel's persistent state lives entirely in PostgreSQL on the master node. T
 | [Backups](backups.md)                 | `backups`                                                                                   |
 | [Migrations](migrations.md)           | `migrations`, `migration_step_log`                                                          |
 | [Alerts](alerts.md)                   | `alert_thresholds`, `alert_events`                                                          |
+| [Notifications](notifications.md)     | `push_subscriptions`, `notification_channels`                                               |
 | [System Settings](system-settings.md) | `system_settings`                                                                           |
 
 ## What Lives Outside the Database
 
-Deployment-time configuration is **not** stored in the database. This includes database credentials, JWT signing keys, DNS provider API keys, TLS certificate paths, and bind addresses. These are
-provided via config file, environment variables, or mounted secrets. See [Configuration & Secrets](../tech-stack/configuration.md) for the full breakdown.
+Deployment-time configuration is **not** stored in the database. This includes database credentials, JWT signing keys, bootstrap tokens, and TLS certificate paths. These are
+provided via config file, environment variables, or mounted secrets. Integration credentials that must be editable at runtime (Cloudflare token, Web Push VAPID keys, notification channel secrets) are stored encrypted at rest with `FORWARDING_KEY`. See [Configuration & Secrets](../tech-stack/configuration.md) for the full breakdown.

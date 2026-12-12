@@ -8,6 +8,11 @@ vi.mock("@/lib/auth-context", () => ({
     })),
 }));
 
+// The shell mounts the alert-notification hook; it needs a live WsProvider, which this test omits.
+vi.mock("@/lib/hooks/useAlertNotifications", () => ({
+    useAlertNotifications: vi.fn(),
+}));
+
 import {useAuth} from "@/lib/auth-context";
 import Shell from "../Shell";
 import {HealthProvider} from "@/lib/hooks/useHealth";

@@ -51,6 +51,8 @@ Supported `_FILE` variables:
 | `JWT_SECRET_FILE`             | JWT signing key                                |
 | `NODE_BOOTSTRAP_TOKEN_FILE`   | Node registration bootstrap token (master and agent both read it) |
 | `FORWARDING_KEY_FILE`         | AES-256 key encrypting the stored Velocity/BungeeCord forwarding secret — see [Forwarding key](#forwarding-key) |
+| `PUSH_VAPID_PUBLIC_KEY_FILE`  | VAPID public key for Web Push (optional; generated on first boot when unset) |
+| `PUSH_VAPID_PRIVATE_KEY_FILE` | VAPID private key for Web Push (optional; generated and stored encrypted when unset) |
 
 ## All configuration keys
 
@@ -73,6 +75,9 @@ Supported `_FILE` variables:
 | `node.bootstrapToken`  | `NODE_BOOTSTRAP_TOKEN`            | Yes      | —                       | Token agents use to register for the first time (min 16 chars)                          |
 | `docker.endpoint`      | `DOCKER_ENDPOINT`                 | No       | —                       | Docker host for Swarm overlay network management (e.g. `unix:///var/run/docker.sock`). When set, master creates/deletes overlay networks for Server Networks and allows cross-node membership. |
 | `forwarding.key`       | `FORWARDING_KEY` (or `_FILE`)     | Yes      | —                       | Base64-encoded 32-byte AES-256 key, encrypts the forwarding secret at rest — see [Forwarding key](#forwarding-key) |
+| `push.vapidPublicKey`  | `PUSH_VAPID_PUBLIC_KEY` (or `_FILE`) | No    | _(generated)_           | Optional VAPID public key (URL-safe base64, unpadded). When both VAPID keys are blank, master generates a pair on first boot and persists it. |
+| `push.vapidPrivateKey` | `PUSH_VAPID_PRIVATE_KEY` (or `_FILE`) | No   | _(generated)_           | Optional VAPID private key. Stored encrypted at rest when master generates or mirrors the pair. |
+| `push.subject`         | `PUSH_VAPID_SUBJECT`              | No       | `mailto:admin@craftpanel.local` | VAPID `sub` claim — a `mailto:` or `https:` URI identifying the operator. |
 | _(env-only)_           | `CRAFTPANEL_CONTAINER_PREFIX`     | No       | `craftpanel`            | Prefix master applies to the Docker resource names it tracks. Read directly from the environment, not from `application.conf`. Keep in sync with the agent's prefix. |
 
 !!! note
@@ -130,7 +135,7 @@ These values are stored in the `system_settings` database table and can be chang
 | `image_refresh_interval_seconds` | `86400`               | How often each agent pre-pulls its managed server and mc-router images (s); `0` disables pre-pulling. Pushed to agents live. |
 
 !!! warning
-Never store deployment secrets (database credentials, the forwarding key) in the config file or the settings table in production. The Cloudflare API token is the one secret stored in the settings table, encrypted at rest with `FORWARDING_KEY`.
+Never store deployment secrets (database credentials, JWT secret, bootstrap token, forwarding key) in the config file or the settings table in production. Integration credentials — the Cloudflare API token, Discord/Slack webhook URLs, Gotify/ntfy tokens, and notification channel HMAC keys — may be stored in the settings/channel tables because master encrypts them at rest with `FORWARDING_KEY` and never returns the plaintext through the API.
 
 ## Initial admin user
 

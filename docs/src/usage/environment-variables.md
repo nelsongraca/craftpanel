@@ -74,6 +74,9 @@ Read by the `master` service. Required values are enforced outside `CRAFTPANEL_P
 | `JWT_SECRET`                     | Yes      | —                                | JWT signing key, minimum 32 bytes. Supports `JWT_SECRET_FILE`.                                                |
 | `NODE_BOOTSTRAP_TOKEN`           | Yes      | `changeme`                       | Token agents use for first registration, minimum 16 characters. Supports `NODE_BOOTSTRAP_TOKEN_FILE`.         |
 | `FORWARDING_KEY`                 | Yes      | dev-only weak default            | Base64 of 32 raw bytes (AES-256). Supports `FORWARDING_KEY_FILE`. See [Forwarding key](../tech-stack/configuration.md#forwarding-key). |
+| `PUSH_VAPID_PUBLIC_KEY`          | No       | _(generated)_                    | VAPID public key for Web Push (URL-safe base64). Supports `PUSH_VAPID_PUBLIC_KEY_FILE`. When unset, master generates a pair on first boot. |
+| `PUSH_VAPID_PRIVATE_KEY`         | No       | _(generated)_                    | VAPID private key for Web Push. Supports `PUSH_VAPID_PRIVATE_KEY_FILE`. Stored encrypted at rest when master generates or mirrors it. |
+| `PUSH_VAPID_SUBJECT`             | No       | `mailto:admin@craftpanel.local`  | VAPID `sub` claim — a `mailto:` or `https:` URI identifying the operator.                                     |
 | `PUBLIC_URLS`                    | Yes\*    | —                                | Comma-separated full URLs of every browser origin that calls the API, e.g. `https://panel.example.com`. \*Required outside `dev` — with no value and a non-`dev` profile, CORS allows no origins and every browser request is rejected with `403`. |
 | `HTTP_PORT`                      | No       | `8080`                           | Ktor HTTP bind port (binds `0.0.0.0`; not configurable). Health probe: `GET /health`.                          |
 | `GRPC_PORT`                      | No       | `50051`                          | gRPC bind port for the control and bulk-data services.                                                         |
@@ -171,6 +174,8 @@ DATABASE_PASSWORD_FILE=/run/secrets/db_password
 | `JWT_SECRET_FILE`              | master       | JWT signing key                                         |
 | `NODE_BOOTSTRAP_TOKEN_FILE`    | master, agent| Node registration bootstrap token                       |
 | `FORWARDING_KEY_FILE`          | master       | AES-256 key encrypting the stored forwarding secret     |
+| `PUSH_VAPID_PUBLIC_KEY_FILE`   | master       | VAPID public key for Web Push (optional)                |
+| `PUSH_VAPID_PRIVATE_KEY_FILE`  | master       | VAPID private key for Web Push (optional)               |
 
 ## Ports
 

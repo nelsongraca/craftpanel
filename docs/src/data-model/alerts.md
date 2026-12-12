@@ -13,7 +13,7 @@
 
 ## `alert_thresholds`
 
-Defines a condition that master monitors. When the condition is met, an `alert_events` record is created and a notification is surfaced in the UI.
+Defines a condition that master monitors. When the condition is met, an `alert_events` record is created and a notification is surfaced in the UI. Firings and resolutions are also delivered to Web Push subscriptions and per-network outbound channels — see [Notifications](notifications.md).
 
 | Column            | Type               | Description                                                                           |
 |-------------------|--------------------|---------------------------------------------------------------------------------------|

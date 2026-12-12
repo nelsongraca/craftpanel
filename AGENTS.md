@@ -83,7 +83,7 @@ All versions are pinned in `gradle/libs.versions.toml`. Never hardcode dependenc
 - **Host builds only** — Docker packages pre-built output, never builds inside containers
 - **No Makefile** — everything is a Gradle task
 - **No multi-stage Dockerfiles** — single-stage, COPY pre-built artifacts in
-- **No deployment secrets in the database** — credentials live in config files or mounted secrets
+- **No deployment secrets in the database** — deployment credentials (database, JWT, bootstrap token) live in config files or mounted secrets. Integration credentials (Cloudflare token, Discord webhook URLs, Gotify/ntfy tokens, channel HMAC keys) may be stored in the database only encrypted at rest with `SecretCipher` and never returned in cleartext by the API
 - **No Keycloak** — JWT auth is rolled natively in Ktor
 
 ## Build & Docker

@@ -28,5 +28,7 @@ fun Route.registerAppRoutes() {
     modsRoutes(get(), get(), get())
     dashboardWsRoutes(get(), get())
     alertsRoutes(get())
+    pushNotificationRoutes(get(), get())
+    notificationChannelRoutes(get())
     migrationsRoutes(get(), get())
 }

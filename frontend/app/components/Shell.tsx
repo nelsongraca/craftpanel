@@ -32,6 +32,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {fetchBrandingConfig, getBrandingSnapshot, logoUrl, subscribeBranding} from "@/lib/config";
 import {useHealth} from "@/lib/hooks/useHealth";
+import {useAlertNotifications} from "@/lib/hooks/useAlertNotifications";
+import {syncPushSubscription} from "@/lib/push";
 import {ThemeMenuItems} from "@/app/components/ThemeControl";
 
 interface SidebarItem {
@@ -80,10 +82,17 @@ export default function Shell({children}: {children: React.ReactNode}) {
     const health = useHealth();
     const branding = useSyncExternalStore(subscribeBranding, getBrandingSnapshot, () => null);
 
+    useAlertNotifications();
+
     const permissions = user?.permissions ?? [];
 
     useEffect(() => {
         void fetchBrandingConfig();
+    }, []);
+
+    // Re-register this device if it previously opted in to push. Safe no-op otherwise.
+    useEffect(() => {
+        void syncPushSubscription();
     }, []);
 
     // Keep the browser tab title in sync when the app name changes at runtime.

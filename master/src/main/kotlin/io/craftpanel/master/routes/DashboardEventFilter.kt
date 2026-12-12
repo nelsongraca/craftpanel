@@ -31,6 +31,7 @@ internal enum class WsEventType(val event: String) {
 class DashboardEventFilter(
     private val hasNodes: () -> Boolean,
     private val canViewServer: (Uuid, Uuid?) -> Boolean,
+    private val canManageServerAlerts: (Uuid, Uuid?) -> Boolean,
     private val serverNetworkId: (String) -> Uuid?,
     private val clock: Clock = Clock.System
 ) {
@@ -153,7 +154,8 @@ class DashboardEventFilter(
             if (event.scopeType == ScopeType.SERVER.name) {
                 val sid = runCatching { Uuid.parse(event.scopeId) }.getOrNull() ?: return null
                 val netId = serverNetworkId(event.scopeId)
-                if (!canViewServer(sid, netId)) return null
+                // Alerts are an admin concern: unlike metrics, seeing a server is not enough.
+                if (!canManageServerAlerts(sid, netId)) return null
             }
             val type = if (isResolved) WsEventType.ALERT_RESOLVED else WsEventType.ALERT_FIRED
             envelope(

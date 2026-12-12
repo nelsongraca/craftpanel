@@ -75,6 +75,14 @@ data class UploadConfig(
     val maxFilesPerBatch: Int = 500
 )
 
+data class PushConfig(
+    /** Optional explicit VAPID keys. When blank, a pair is generated and persisted in settings. */
+    val vapidPublicKey: String = "",
+    val vapidPrivateKey: String = "",
+    /** VAPID `sub` claim — a mailto: or https: URI identifying the application operator. */
+    val subject: String = "mailto:admin@craftpanel.local"
+)
+
 class AppConfig(config: ApplicationConfig) {
 
     val profile: String = config.propertyOrNull("app.profile")
@@ -184,6 +192,20 @@ class AppConfig(config: ApplicationConfig) {
     val docker = DockerConfig(
         endpoint = config.propertyOrNull("docker.endpoint")
             ?.getString() ?: ""
+    )
+    val push = PushConfig(
+        vapidPublicKey = secretFromFileOrValue(
+            "PUSH_VAPID_PUBLIC_KEY",
+            config.propertyOrNull("push.vapidPublicKey")
+                ?.getString() ?: ""
+        ),
+        vapidPrivateKey = secretFromFileOrValue(
+            "PUSH_VAPID_PRIVATE_KEY",
+            config.propertyOrNull("push.vapidPrivateKey")
+                ?.getString() ?: ""
+        ),
+        subject = config.propertyOrNull("push.subject")
+            ?.getString() ?: "mailto:admin@craftpanel.local"
     )
     val forwarding = ForwardingConfig(
         key = secretFromFileOrValue(

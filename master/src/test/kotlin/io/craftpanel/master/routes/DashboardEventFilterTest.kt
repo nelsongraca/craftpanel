@@ -47,9 +47,10 @@ private fun nodeRow(id: Uuid) = NodeRow(
 class DashboardEventFilterTest :
     FunSpec({
 
-        fun filter(hasNodes: Boolean = true, canView: Boolean = true, networkId: Uuid? = null) = DashboardEventFilter(
+        fun filter(hasNodes: Boolean = true, canView: Boolean = true, canAlert: Boolean = true, networkId: Uuid? = null) = DashboardEventFilter(
             hasNodes = { hasNodes },
             canViewServer = { _, _ -> canView },
+            canManageServerAlerts = { _, _ -> canAlert },
             serverNetworkId = { networkId },
             clock = FixedClock(FIXED_INSTANT)
         )
@@ -290,9 +291,9 @@ class DashboardEventFilterTest :
                 .shouldNotBeNull()
         }
 
-        test("AlertFiredEvent SERVER scope gated by canViewServer") {
+        test("AlertFiredEvent SERVER scope gated by canManageServerAlerts") {
             val sid = Uuid.random()
-            val fBlocked = filter(canView = false)
+            val fBlocked = filter(canView = true, canAlert = false)
             fBlocked.toEnvelope(
                 AgentEvent.AlertFiredEvent(
                     eventId = "e1",
@@ -307,7 +308,7 @@ class DashboardEventFilterTest :
             )
                 .shouldBeNull()
 
-            val fAllowed = filter(canView = true)
+            val fAllowed = filter(canView = false, canAlert = true)
             fAllowed.toEnvelope(
                 AgentEvent.AlertFiredEvent(
                     eventId = "e1",
@@ -382,6 +383,7 @@ class DashboardEventFilterTest :
             val f = DashboardEventFilter(
                 hasNodes = { true },
                 canViewServer = { id, _ -> id == visible },
+                canManageServerAlerts = { _, _ -> true },
                 serverNetworkId = { null }
             )
             val env = f.snapshot(
@@ -400,6 +402,7 @@ class DashboardEventFilterTest :
             val f = DashboardEventFilter(
                 hasNodes = { true },
                 canViewServer = { _, _ -> true },
+                canManageServerAlerts = { _, _ -> true },
                 serverNetworkId = { null }
             )
             val staleMetrics = io.craftpanel.master.service.repo.ContainerMetricsRow(
@@ -421,6 +424,7 @@ class DashboardEventFilterTest :
             val f = DashboardEventFilter(
                 hasNodes = { false },
                 canViewServer = { _, _ -> true },
+                canManageServerAlerts = { _, _ -> true },
                 serverNetworkId = { null }
             )
             val env = f.snapshot(

@@ -8,6 +8,7 @@ import io.craftpanel.master.docker.MasterDockerClient
 import io.craftpanel.master.domain.AgentEvent
 import io.craftpanel.master.grpc.*
 import io.craftpanel.master.grpc.handlers.*
+import io.craftpanel.master.notifications.*
 import io.craftpanel.master.scheduler.BackupJobHandler
 import io.craftpanel.master.scheduler.RconCommandJobHandler
 import io.craftpanel.master.scheduler.RetentionJanitor
@@ -18,7 +19,11 @@ import io.craftpanel.master.scheduler.ServerStopJobHandler
 import io.craftpanel.master.service.*
 import io.craftpanel.master.service.repo.*
 import io.craftpanel.master.service.repo.impl.*
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.serialization.json.Json
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import java.util.concurrent.ConcurrentHashMap
@@ -138,6 +143,44 @@ val appModule = module {
             backupRepository = get()
         ).also { it.start(get(named("appScope"))) }
     }
+
+    // Alert delivery — Web Push + per-network webhook channels
+    single(named("notificationJson")) {
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+    }
+    single(named("notificationHttpClient")) {
+        HttpClient(CIO) {
+            expectSuccess = false
+            install(HttpTimeout) {
+                requestTimeoutMillis = 15_000
+                connectTimeoutMillis = 10_000
+                socketTimeoutMillis = 15_000
+            }
+        }
+    }
+    single<PushSubscriptionRepository> { PushSubscriptionRepositoryImpl() }
+    single<NotificationChannelRepository> { NotificationChannelRepositoryImpl() }
+    single<VapidKeyRepository> { VapidKeyRepositoryImpl() }
+    single { VapidKeyProvider(get<AppConfig>().push, get(), get(), get()) }
+    single<PushTransport> { WebPushTransport(get()) }
+    single { AlertAudienceResolver(get()) }
+    single { WebPushSender(get(), get(), get(), get(named("notificationJson"))) }
+    single { AlertContextFactory(get(), get(), get()) }
+    single { NotificationChannelSender(get(), get(named("notificationJson")), get(named("notificationHttpClient"))) }
+    single { NetworkChannelRouter(get(), get(), get()) }
+    single(createdAtStart = true) {
+        NotificationDispatcher(
+            agentEvents = get<AgentRegistry>().agentEvents,
+            contextFactory = get(),
+            webPushSender = get(),
+            channelRouter = get()
+        ).also { it.start(get(named("appScope"))) }
+    }
+    single { PushSubscriptionService(get()) }
+    single { NotificationChannelService(get(), get(), get(), get()) }
 
     // Bounded time-series: prunes status history + metrics past `metric_retention_days`.
     single(createdAtStart = true) {

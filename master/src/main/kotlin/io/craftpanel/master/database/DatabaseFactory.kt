@@ -54,6 +54,8 @@ object DatabaseFactory {
                 ServerClones,
                 AlertThresholds,
                 AlertEvents,
+                PushSubscriptions,
+                NotificationChannels,
                 ContainerMetrics,
                 ServerStatusEvents,
                 SystemSettings,

@@ -41,6 +41,11 @@ dependencies {
     implementation(libs.schema.kenerator.core)
     implementation(libs.schema.kenerator.serialization)
     implementation(libs.schema.kenerator.swagger)
+    // Web Push (VAPID + RFC 8291 payload encryption). Its bundled bcprov-jdk15on is excluded in
+    // favour of the bcprov-jdk18on already on the classpath — same package names, newer provider.
+    implementation(libs.web.push) {
+        exclude(group = "org.bouncycastle", module = "bcprov-jdk15on")
+    }
     implementation(libs.cron.utils)
     implementation(libs.bcprov.jdk18on)
     implementation(libs.bcpkix.jdk18on)

@@ -8,6 +8,7 @@ import {authTotpDisable, authTotpStatus} from "@/lib/generated";
 import type {TotpStatus} from "@/lib/types";
 import {BTN_GHOST, BTN_PRIMARY, Field, TextField} from "@/components/ui/form-elements";
 import {TotpSetupModal} from "@/components/auth/TotpSetupModal";
+import {NotificationSettings} from "@/components/notifications/NotificationSettings";
 import {ThemeToggle, themeHint} from "@/app/components/ThemeControl";
 import {useThemeMode} from "@/lib/hooks/useTheme";
 
@@ -112,6 +113,8 @@ export default function AccountPage() {
                         <p className="text-xs text-text-muted">{themeHint(themeMode)} Saved to this browser only.</p>
                     </div>
                 </section>
+
+                <NotificationSettings />
 
                 {/* ── Password ────────────────────────────────────────────── */}
                 <section className="space-y-4 rounded-md border border-border bg-surface p-5">

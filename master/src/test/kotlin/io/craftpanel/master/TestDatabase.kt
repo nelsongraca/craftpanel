@@ -18,7 +18,7 @@ object TestDatabase {
             SchemaMigrator.migrate(
                 Users, RefreshTokens, RecoveryCodes, Groups, GroupPermissions, UserGroupAssignments,
                 ServerNetworks, Nodes, Servers, ServerEnvVars, NodeMetrics, PortRegistry, ServerMigrations,
-                MigrationStepLog, ServerClones, Backups, AlertThresholds, AlertEvents, ContainerMetrics, ServerMods,
+                MigrationStepLog, ServerClones, Backups, AlertThresholds, AlertEvents, PushSubscriptions, NotificationChannels, ContainerMetrics, ServerMods,
                 SystemSettings, ServerJobs, ProxyBackends, ServerExtraPorts, TrustedDevices,
                 ServerStatusEvents
             )
@@ -32,7 +32,7 @@ object TestDatabase {
             // Referential integrity stays ON so tests exercise the real FK cascade/SET_NULL behaviour.
             // Deletion is children-first purely so the explicit clear does not depend on cascade.
             listOf(
-                AlertEvents, AlertThresholds, Backups, ServerMods, ProxyBackends,
+                AlertEvents, AlertThresholds, PushSubscriptions, NotificationChannels, Backups, ServerMods, ProxyBackends,
                 MigrationStepLog, ServerMigrations, ServerClones, PortRegistry, ContainerMetrics,
                 ServerStatusEvents,
                 NodeMetrics, ServerEnvVars, ServerJobs, ServerExtraPorts, Servers, Nodes, ServerNetworks,
