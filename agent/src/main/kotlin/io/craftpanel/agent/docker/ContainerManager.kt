@@ -8,12 +8,19 @@ import java.io.InputStream
 
 /**
  * A read-only view of a container's actual on-node state, reconstructed from `docker inspect`.
- * The desired-state layer only needs presence and run state: every start recreates, so the live
- * container's configuration never needs comparing against the spec.
+ * The desired-state layer needs presence, run state, and — for crash-loop detection — how long the
+ * last completed run lasted: every start recreates, so the live container's configuration never
+ * needs comparing against the spec.
  */
 data class ContainerSnapshot(
     /** Whether the container is currently running (`State.Running`). */
-    val running: Boolean = false
+    val running: Boolean = false,
+    /**
+     * Duration of the most recently completed run (`FinishedAt - StartedAt`), or null when the
+     * container has never run or is still running. Docker keeps both timestamps for an exited
+     * container, so this survives the crash itself.
+     */
+    val lastRunMillis: Long? = null
 )
 
 /**

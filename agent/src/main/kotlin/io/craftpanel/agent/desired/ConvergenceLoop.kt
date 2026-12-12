@@ -36,7 +36,9 @@ class ConvergenceLoop(
     private val gate: WatcherGate,
     private val out: OutboundSink,
     private val scope: CoroutineScope,
-    private val runtimeSettings: RuntimeSettingsStore
+    private val runtimeSettings: RuntimeSettingsStore,
+    /** Clock seam: the convergence machine is pure, so time is injected. */
+    private val nowMillis: () -> Long = System::currentTimeMillis
 ) {
 
     private val log = LoggerFactory.getLogger(ConvergenceLoop::class.java)
@@ -103,7 +105,7 @@ class ConvergenceLoop(
                     noRestart = env.noRestart,
                     jvmMetricsEnabled = if (env.hasJvmMetrics()) env.jvmMetrics.enabled else state.jvmMetricsEnabled,
                     restartCount = if (userStart) 0 else state.restartCount,
-                    windowStartEpochMillis = if (userStart) null else state.windowStartEpochMillis
+                    lastAttemptEpochMillis = if (userStart) null else state.lastAttemptEpochMillis
                 )
             }
             converge(env.serverId)
@@ -238,14 +240,19 @@ class ConvergenceLoop(
         val snapshot = operator.inspect(containerName)
         val containerPresent = snapshot != null
         val running = snapshot?.running == true
-        val actual = ActualState(containerPresent = containerPresent, running = running)
+        val actual = ActualState(
+            containerPresent = containerPresent,
+            running = running,
+            lastRunMillis = snapshot?.lastRunMillis
+        )
         // The restart budget is install-wide and lives in the runtime settings snapshot, not on the
         // per-server envelope; overlay it here so the machine stays pure and never reads the store.
         val budget = runtimeSettings.current().restartBudget.toProto()
-        val result = ConvergenceMachine.decide(state, actual, budget)
+        val result = ConvergenceMachine.decide(state, actual, budget, nowMillis())
         log.info(
-            "Converge {}: desired={} present={} running={} noRestart={} restartCount={}/{} -> {}",
-            serverId, state.desired, containerPresent, running, state.noRestart,
+            "Converge {}: desired={} present={} running={} lastRun={} noRestart={} restartCount={}/{} -> {}",
+            serverId, state.desired, containerPresent, running,
+            actual.lastRunMillis?.let { "${it / 1000}s" } ?: "-", state.noRestart,
             state.restartCount, budget.maxAttempts, result.decision::class.simpleName
         )
         store.upsert(serverId) { result.next }

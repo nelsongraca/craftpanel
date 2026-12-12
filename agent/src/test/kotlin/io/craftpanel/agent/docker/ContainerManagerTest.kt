@@ -565,7 +565,7 @@ class ContainerManagerTest :
         }
 
         test("inspectContainer reports whether the container is running") {
-            val state = mockk<InspectContainerResponse.ContainerState>()
+            val state = mockk<InspectContainerResponse.ContainerState>(relaxed = true)
             every { state.running } returns true
             val inspectResponse = mockk<InspectContainerResponse>(relaxed = true)
             every { inspectResponse.state } returns state
@@ -574,6 +574,50 @@ class ContainerManagerTest :
             every { inspectCmd.exec() } returns inspectResponse
 
             manager.inspectContainer("craftpanel-srv-1")!!.running shouldBe true
+        }
+
+        test("inspectContainer measures the last completed run from StartedAt/FinishedAt") {
+            val state = mockk<InspectContainerResponse.ContainerState>(relaxed = true)
+            every { state.running } returns false
+            every { state.startedAt } returns "2026-01-01T00:00:00.000000000Z"
+            every { state.finishedAt } returns "2026-01-01T00:10:00.000000000Z"
+            val inspectResponse = mockk<InspectContainerResponse>(relaxed = true)
+            every { inspectResponse.state } returns state
+            val inspectCmd = mockk<InspectContainerCmd>(relaxed = true)
+            every { docker.inspectContainerCmd("craftpanel-srv-1") } returns inspectCmd
+            every { inspectCmd.exec() } returns inspectResponse
+
+            manager.inspectContainer("craftpanel-srv-1")!!.lastRunMillis shouldBe 10 * 60 * 1000L
+        }
+
+        test("inspectContainer treats Docker's zero-time timestamps as no completed run") {
+            // A created-but-never-started container reports 0001-01-01 for both fields; reading that
+            // as a real instant would look like a 2000-year stable run and reset the crash budget.
+            val state = mockk<InspectContainerResponse.ContainerState>(relaxed = true)
+            every { state.running } returns false
+            every { state.startedAt } returns "0001-01-01T00:00:00Z"
+            every { state.finishedAt } returns "0001-01-01T00:00:00Z"
+            val inspectResponse = mockk<InspectContainerResponse>(relaxed = true)
+            every { inspectResponse.state } returns state
+            val inspectCmd = mockk<InspectContainerCmd>(relaxed = true)
+            every { docker.inspectContainerCmd("craftpanel-srv-1") } returns inspectCmd
+            every { inspectCmd.exec() } returns inspectResponse
+
+            manager.inspectContainer("craftpanel-srv-1")!!.lastRunMillis shouldBe null
+        }
+
+        test("inspectContainer has no completed run while the container is running") {
+            val state = mockk<InspectContainerResponse.ContainerState>(relaxed = true)
+            every { state.running } returns true
+            every { state.startedAt } returns "2026-01-01T00:00:00Z"
+            every { state.finishedAt } returns "0001-01-01T00:00:00Z"
+            val inspectResponse = mockk<InspectContainerResponse>(relaxed = true)
+            every { inspectResponse.state } returns state
+            val inspectCmd = mockk<InspectContainerCmd>(relaxed = true)
+            every { docker.inspectContainerCmd("craftpanel-srv-1") } returns inspectCmd
+            every { inspectCmd.exec() } returns inspectResponse
+
+            manager.inspectContainer("craftpanel-srv-1")!!.lastRunMillis shouldBe null
         }
 
         test("inspectContainer returns null when the container does not exist") {

@@ -12,6 +12,7 @@ import io.craftpanel.proto.*
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /**
@@ -372,7 +373,14 @@ class DockerContainerManager(
     override fun inspectContainer(containerName: String): ContainerSnapshot? = runCatching {
         val info = docker.inspectContainerCmd(containerName)
             .exec()
-        ContainerSnapshot(running = info.state?.running ?: false)
+        val state = info.state
+        ContainerSnapshot(
+            running = state?.running ?: false,
+            lastRunMillis = completedRunMillis(
+                startedAt = dockerEpochMillis(state?.startedAt),
+                finishedAt = dockerEpochMillis(state?.finishedAt)
+            )
+        )
     }.getOrNull()
 
     override fun execRconCommand(serverId: String, command: String) {
@@ -479,3 +487,25 @@ private fun parseStopAction(command: String): StopAction = when {
 }
 
 private val SIGNAL_NAME_REGEX = Regex("SIG[A-Z0-9]+")
+
+/**
+ * Docker renders an unset timestamp as the zero time (`0001-01-01T00:00:00Z`), which is not a real
+ * instant we can measure a run against. Anything before this floor is treated as absent.
+ */
+private val MIN_REAL_DOCKER_MILLIS = Instant.parse("2000-01-01T00:00:00Z").toEpochMilli()
+
+/** Parses a Docker RFC3339-nano timestamp, returning null for blank/invalid/zero-time values. */
+private fun dockerEpochMillis(raw: String?): Long? = raw
+    ?.takeIf { it.isNotBlank() }
+    ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+    ?.takeIf { it >= MIN_REAL_DOCKER_MILLIS }
+
+/**
+ * Duration of the container's most recent completed run. Null while it is still running (Docker
+ * reports a zero `FinishedAt`) or when it never started — the crash-loop budget must not read a
+ * container that has been *dead* for a long time as a long stable run.
+ */
+private fun completedRunMillis(startedAt: Long?, finishedAt: Long?): Long? = when {
+    startedAt == null || finishedAt == null || finishedAt < startedAt -> null
+    else -> finishedAt - startedAt
+}

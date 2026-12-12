@@ -42,8 +42,16 @@ and a restart budget; the agent converges and owns container mechanics, includin
   change while running is stored but does not touch the container — it applies at the next
   start/restart.
 - The restart budget (`restart_max_attempts`, `restart_window_seconds`) is read from system
-  settings and included in every envelope, so a settings change takes effect immediately without
-  a master restart.
+  settings and pushed to agents live in the `AgentRuntimeSettings` snapshot, so a settings change
+  takes effect immediately without a master restart. *(Later revision: the budget counts
+  **consecutive** failed starts/crashes. A run lasting at least `restart_window_seconds` clears the
+  count, as does a user (re)start; a start that merely launches the container does not. The first
+  implementation anchored a window at the server's first crash and never re-anchored it, so once
+  that window lapsed every crash counted as the first attempt and a later crash loop restarted
+  forever without ever reporting `CRASH_LOOPED`. Uptime is now measured from Docker's
+  `FinishedAt - StartedAt` — the duration of the completed run — so a container that has been dead
+  for hours cannot look like a long stable run. A container absent after a failed start attempt is
+  budgeted like a crash; only a server's first provisioning is uncapped.)*
 - The agent store is in-memory; master re-pushes all envelopes on agent reconnect and on master
   boot (`DesiredStateSyncService`), so nothing needs to be persisted on the agent.
 - During live migration master guards the source with `no_restart=true` so a crash mid-rsync

@@ -30,7 +30,20 @@ class FakeContainerManager(private val containerNamePrefix: String = "craftpanel
 
     enum class State { CREATED, RUNNING, STOPPED }
 
-    class Entry(val serverId: String, var state: State, val networks: MutableSet<String> = mutableSetOf())
+    class Entry(val serverId: String, var state: State, val networks: MutableSet<String> = mutableSetOf()) {
+        /** Docker `State.StartedAt` equivalent, set on each start (a recreate makes a new [Entry]). */
+        var startedAtEpochMillis: Long? = null
+
+        /** Docker `State.FinishedAt` equivalent, set when the run ends. */
+        var finishedAtEpochMillis: Long? = null
+
+        /** Duration of the most recently completed run, or null while running / never started. */
+        fun lastRunMillis(): Long? {
+            val started = startedAtEpochMillis ?: return null
+            val finished = finishedAtEpochMillis ?: return null
+            return (finished - started).takeIf { it >= 0 }
+        }
+    }
 
     val gate = WatcherGate()
     val calls = CopyOnWriteArrayList<String>()
@@ -50,6 +63,14 @@ class FakeContainerManager(private val containerNamePrefix: String = "craftpanel
 
     /** When > 0, [stopContainer] blocks this many millis first (simulates a hanging graceful stop). */
     var stopBlockMs: Long = 0
+
+    /**
+     * How long a started container "ran" before its run ends, recorded as
+     * `finishedAt = startedAt + crashAfterMillis` on stop/kill. Models `docker inspect`'s
+     * StartedAt/FinishedAt pair so crash-loop stability can be tested without sleeping, and without
+     * needing the test clock to agree with the container's timestamps (only the difference matters).
+     */
+    var crashAfterMillis: Long = 0
 
     var swarmActive = false
 
@@ -103,7 +124,10 @@ class FakeContainerManager(private val containerNamePrefix: String = "craftpanel
             )
         }
         if (failStart) throw RuntimeException("injected start failure")
-        require(containerName).state = State.RUNNING
+        val entry = require(containerName)
+        entry.state = State.RUNNING
+        entry.startedAtEpochMillis = System.currentTimeMillis()
+        entry.finishedAtEpochMillis = null
         gate.markStarted(serverIdOf(containerName))
     }
 
@@ -111,7 +135,10 @@ class FakeContainerManager(private val containerNamePrefix: String = "craftpanel
         calls.add("stop:$containerName")
         gate.markStopping(serverIdOf(containerName))
         if (stopBlockMs > 0) Thread.sleep(stopBlockMs)
-        containers[containerName]?.let { it.state = State.STOPPED }
+        containers[containerName]?.let {
+            it.state = State.STOPPED
+            it.finishedAtEpochMillis = it.startedAtEpochMillis?.plus(crashAfterMillis)
+        }
         if (failStop) throw RuntimeException("injected stop failure")
     }
 
@@ -124,6 +151,7 @@ class FakeContainerManager(private val containerNamePrefix: String = "craftpanel
             }
             gate.markStopping(serverIdOf(containerName))
             entry.state = State.STOPPED
+            entry.finishedAtEpochMillis = entry.startedAtEpochMillis?.plus(crashAfterMillis)
         } catch (_: ConflictException) {
             // Container already stopped — matches DockerContainerManager behavior.
             // ConflictException caught internally so withStatus in handleStop sees success.
@@ -173,8 +201,11 @@ class FakeContainerManager(private val containerNamePrefix: String = "craftpanel
     override fun inspectContainer(containerName: String): ContainerSnapshot? {
         calls.add("inspect:$containerName")
         beforeInspect?.invoke()
-        if (!containers.containsKey(containerName)) return null
-        return ContainerSnapshot(running = containers[containerName]?.state == State.RUNNING)
+        val entry = containers[containerName] ?: return null
+        return ContainerSnapshot(
+            running = entry.state == State.RUNNING,
+            lastRunMillis = entry.lastRunMillis()
+        )
     }
 
     override fun execRconCommand(serverId: String, command: String) {

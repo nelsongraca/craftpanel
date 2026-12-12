@@ -353,7 +353,8 @@ export default function SettingsPage() {
                                     required
                                 />
                                 <p className="mt-1 text-xs text-text-muted">
-                                    Set to 0 to disable automatic crash restarts. Takes effect on master restart.
+                                    Consecutive crash restarts allowed before the server is marked crash-looped. Set to 0 to
+                                    disable automatic crash restarts. Pushed to agents live.
                                 </p>
                             </Field>
                             <Field label="Restart Window (seconds)">
@@ -365,7 +366,8 @@ export default function SettingsPage() {
                                     required
                                 />
                                 <p className="mt-1 text-xs text-text-muted">
-                                    Rolling window for counting consecutive crashes. Takes effect on master restart.
+                                    How long a container must stay up to clear its crash history — a run this long is not a
+                                    crash loop. Pushed to agents live.
                                 </p>
                             </Field>
                         </section>

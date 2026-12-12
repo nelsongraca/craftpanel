@@ -10,7 +10,12 @@ import kotlinx.serialization.json.Json
  * precisely as before.
  */
 @Serializable
-data class RestartBudgetSettings(val maxAttempts: Int = 5, val windowSeconds: Long = 600)
+data class RestartBudgetSettings(
+    /** Consecutive failed starts/crashes allowed before the server is reported crash-looped. */
+    val maxAttempts: Int = 5,
+    /** How long a run must last to clear the crash history (a run this long is not a loop). */
+    val windowSeconds: Long = 600
+)
 
 @Serializable
 data class RuntimeSettings(

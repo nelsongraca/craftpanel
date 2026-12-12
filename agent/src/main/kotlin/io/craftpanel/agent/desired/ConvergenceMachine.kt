@@ -3,8 +3,15 @@ package io.craftpanel.agent.desired
 import io.craftpanel.proto.RestartBudget
 import io.craftpanel.proto.ServerDesiredState
 
-/** Snapshot of the container's actual on-node state, gathered by the loop's operator layer. */
-data class ActualState(val containerPresent: Boolean, val running: Boolean)
+/**
+ * Snapshot of the container's actual on-node state, gathered by the loop's operator layer.
+ *
+ * [lastRunMillis] is the duration of the most recently *completed* run (Docker
+ * `FinishedAt - StartedAt`); null when the container never ran or is currently running. It is what
+ * distinguishes a crash loop from an isolated crash: a container that stayed up for the whole
+ * restart window is not looping, however many times it has crashed before.
+ */
+data class ActualState(val containerPresent: Boolean, val running: Boolean, val lastRunMillis: Long? = null)
 
 /** What the agent must do to converge [DesiredState] towards [ActualState]. */
 sealed interface ConvergenceDecision {
@@ -42,12 +49,17 @@ data class ConvergenceResult(
  * [nowMillis] is an explicit input so every output follows deterministically from inputs
  * (trivially table-testable). Uses the master-supplied restart budget semantics:
  *
- * - A crash-restart is allowed while `count <= max_attempts`; the count resets when the
- *   window lapses or on an explicit user (re)start (handled by [ConvergenceLoop]). It is NOT
- *   reset by a start that merely launches the container — an immediately-dying container keeps
- *   accumulating to [ConvergenceDecision.CrashLooped].
+ * - A start is allowed while the count of *consecutive* failures is `<= max_attempts`. The count is
+ *   reset by an explicit user (re)start (handled by [ConvergenceLoop]) and by the container having
+ *   kept running for at least the restart window — a run that long proves the failure is not a
+ *   loop, so the next crash is treated as a fresh one. It is NOT reset by a start that merely
+ *   launches the container: the counter is anchored at the last completed run's duration, not at a
+ *   window whose start is frozen in the past. That distinction is what makes a crash loop with
+ *   slow crashes (and a second crash loop in the same server's life) detectable at all.
  * - `max_attempts <= 0` means "never auto-restart" — immediate [ConvergenceDecision.CrashLooped].
- * - Provisioning (container absent, desired=RUNNING) is never budget-capped.
+ * - Provisioning (this agent has never attempted a start) is never budget-capped. A container that
+ *   is absent *after* an attempt is a failed start and is budget-capped like a crash, so a
+ *   create/pull loop cannot retry forever in silence.
  */
 object ConvergenceMachine {
 
@@ -80,7 +92,7 @@ object ConvergenceMachine {
         // is a no-op — a spec change while running is reconfigure-only, applied at next start.
         if (actual.running) {
             return if (state.forceRestart) {
-                ConvergenceResult(ConvergenceDecision.ConditionalRestart, state.clearOneShots())
+                ConvergenceResult(ConvergenceDecision.ConditionalRestart, state.startAttempt(nowMillis))
             } else {
                 ConvergenceResult(ConvergenceDecision.NoOp, state)
             }
@@ -89,16 +101,20 @@ object ConvergenceMachine {
         // Not running.
         if (state.forceRestart) {
             // force_restart is only meaningful when we actually run; a stopped server with the
-            // flag pending will consume the flag as an ordinary start.
-            return ConvergenceResult(ConvergenceDecision.EnsureRunning, state.clearOneShots())
+            // flag pending will consume the flag as an ordinary start. A user restart is never
+            // budget-capped, but it still counts as an attempt so a failed start is budgeted.
+            return ConvergenceResult(ConvergenceDecision.EnsureRunning, state.startAttempt(nowMillis))
         }
 
-        // Provisioning: container was never created — first start, never budget-capped.
-        if (!actual.containerPresent) {
-            return ConvergenceResult(ConvergenceDecision.EnsureRunning, state)
+        // Provisioning: this agent has never issued a start for the server — first start, never
+        // budget-capped. Anything else (container present, or an earlier attempt that left no
+        // container behind) is a failure and counts against the budget.
+        val attempted = actual.containerPresent || state.lastAttemptEpochMillis != null
+        if (!attempted) {
+            return ConvergenceResult(ConvergenceDecision.EnsureRunning, state.startAttempt(nowMillis))
         }
 
-        // Crash-restart path: the container exists but is not running.
+        // no_restart suppresses the crash-restart (migration window) — no status, no restart.
         if (state.noRestart) {
             return ConvergenceResult(ConvergenceDecision.NoOp, state)
         }
@@ -112,36 +128,44 @@ object ConvergenceMachine {
             )
         }
 
-        val candidateCount = restartCandidateCount(state, budget, nowMillis)
-        if (candidateCount > (maxAttempts ?: Int.MAX_VALUE)) {
-            return ConvergenceResult(
-                ConvergenceDecision.CrashLooped(
-                    "crash-restart budget exhausted (${state.restartCount}/" +
-                        "$maxAttempts within ${budget?.windowSeconds}s)"
-                ),
-                state
-            )
+        // A container that stayed up for the whole window is not crash-looping, however many times
+        // it has failed before: the failure that just happened starts a fresh run of the budget.
+        // Anything shorter (or a start that never produced a run at all) is consecutive.
+        val stableRun = actual.lastRunMillis?.let { it >= windowMillis(budget) } ?: false
+        val candidateCount = if (stableRun) 1 else state.restartCount + 1
+        val limit = maxAttempts ?: Int.MAX_VALUE
+        if (candidateCount > limit) {
+            return ConvergenceResult(ConvergenceDecision.CrashLooped(crashReason(state, actual, limit, budget)), state)
         }
 
-        val next = state.copy(
-            restartCount = candidateCount,
-            windowStartEpochMillis = state.windowStartEpochMillis ?: nowMillis,
-            forceRestart = false,
-            force = false
-        )
+        val next = state.startAttempt(nowMillis).copy(restartCount = candidateCount)
         return ConvergenceResult(ConvergenceDecision.EnsureRunning, next)
     }
 
-    private fun restartCandidateCount(state: DesiredState, budget: RestartBudget?, nowMillis: Long): Int {
-        val windowStart = state.windowStartEpochMillis
-        val windowSeconds = budget?.windowSeconds ?: Long.MAX_VALUE
-        return if (windowStart != null && nowMillis - windowStart > windowSeconds * 1000) {
-            // Window lapsed — reset to a fresh single attempt.
-            1
+    /** Why the budget ran out — the two failure shapes need different operator responses. */
+    private fun crashReason(state: DesiredState, actual: ActualState, limit: Int, budget: RestartBudget?): String {
+        val window = budget?.windowSeconds ?: 0
+        return if (!actual.containerPresent) {
+            "container absent after ${state.restartCount} failed start(s) (max_attempts=$limit)"
         } else {
-            state.restartCount + 1
+            val lastRun = actual.lastRunMillis?.let { "${it / 1000}s" } ?: "never ran"
+            "crash-restart budget exhausted (${state.restartCount}/$limit consecutive, last run $lastRun, " +
+                "stable after ${window}s)"
         }
     }
+
+    /**
+     * The restart window as a duration, saturating: `windowSeconds * 1000` overflows for the
+     * "no budget" sentinel and would turn into a small negative window.
+     */
+    private fun windowMillis(budget: RestartBudget?): Long {
+        val seconds = budget?.windowSeconds ?: return Long.MAX_VALUE
+        if (seconds <= 0) return Long.MAX_VALUE
+        return seconds.coerceAtMost(Long.MAX_VALUE / 1000) * 1000
+    }
+
+    /** Consumes the one-shot flags and records this converge as a start attempt (budget marker). */
+    private fun DesiredState.startAttempt(nowMillis: Long): DesiredState = copy(forceRestart = false, force = false, lastAttemptEpochMillis = nowMillis)
 
     private fun DesiredState.clearOneShots(): DesiredState = copy(forceRestart = false, force = false)
 }

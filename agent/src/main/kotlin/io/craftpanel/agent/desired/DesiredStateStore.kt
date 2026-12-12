@@ -15,10 +15,19 @@ data class DesiredState(
     val desired: ServerDesiredState.Desired,
     /** Full runtime spec the agent converges to; null until the first push with a spec. */
     val spec: StartContainerCommand?,
-    /** Consecutive crash-restarts within the current window. */
+    /**
+     * Consecutive failed starts/crashes since the container last ran for at least the restart
+     * window. Reset to zero by a user (re)start, and back to one by a run long enough to count as
+     * stable — never by a start that merely launches the container.
+     */
     val restartCount: Int,
-    /** Epoch millis of the current budget window; null before the first restart. */
-    val windowStartEpochMillis: Long?,
+    /**
+     * Epoch millis of the last start the agent issued for this server; null until the first one.
+     * Doubles as the "this is a retry, not a first provision" marker: a container that is absent
+     * after an attempt is a failed start and is budget-capped, while a server that was never
+     * attempted is provisioning and is not.
+     */
+    val lastAttemptEpochMillis: Long?,
     /** Run-once: stop-if-running then start. Cleared after application. */
     val forceRestart: Boolean,
     /** Run-once: SIGKILL. Cleared after application. */
@@ -37,7 +46,7 @@ data class DesiredState(
             desired = ServerDesiredState.Desired.DESIRED_UNSPECIFIED,
             spec = null,
             restartCount = 0,
-            windowStartEpochMillis = null,
+            lastAttemptEpochMillis = null,
             forceRestart = false,
             force = false,
             noRestart = false

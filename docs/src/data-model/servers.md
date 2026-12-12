@@ -81,9 +81,15 @@ desired state** — the Docker exit code is informational (a self-exit is restar
 
 When a managed container dies, the agent's Docker `die` watcher fires. Authored deaths (stop/remove/recreate) are suppressed by the watcher gate; a genuine unexpected death
 triggers a converge. The gate is seeded from every desired-state envelope, so ownership survives an agent process restart even for a container the agent did not itself start this
-run. If desired state is `RUNNING` and the crash count is within budget (`restart_max_attempts`, default 5, within `restart_window_seconds`, default 600, both from system settings
-and shipped in every `ServerDesiredState` envelope), the agent restarts the container. Exhausting the budget leaves the container stopped and the agent reports `CRASH_LOOPED`; a
-manual start re-converges. A successful start resets the counter. A `no_restart` flag (used during live migration) suppresses autonomous restart while desired stays `RUNNING`.
+run.
+
+While desired state is `RUNNING`, the agent counts **consecutive** failed starts and crashes. A start is allowed while the count is at most `restart_max_attempts` (default 5). The
+counter is cleared by a user (re)start and by a run that lasted at least `restart_window_seconds` (default 600): a container that stayed up that long is not looping, so the next
+failure starts a fresh count. A start that merely launches the container never clears it, so a crash shortly after every start keeps accumulating. Exhausting the budget leaves the
+container stopped and the agent reports `CRASH_LOOPED`; a manual start recovers it.
+
+A container that is absent *after* a failed start attempt counts like a crash, so a create/pull loop is bounded too; the first provisioning of a server is never budget-capped. A
+`no_restart` flag (used during live migration) suppresses autonomous restart while desired stays `RUNNING`. Both budget settings are pushed to agents live.
 
 Two backstops cover a death whose `die` event is lost (agent/Docker daemon restart, dropped event stream): the watcher re-subscribes with exponential backoff, and the agent
 periodically re-converges any server with intent that is not running (`agent_reconcile_interval_seconds` system setting, default 30, `0` disables; pushed to agents live).
@@ -152,7 +158,7 @@ The UI combines both — showing the server's live status alongside a migration 
 | `node_id`            | UUID                 | FK → `nodes`, RESTRICT — server must be migrated before node decommission                                                                                        |
 | `network_id`         | UUID                 | FK → `server_networks`, SET NULL — nullable                                                                                                                      |
 | `desired_status`     | VARCHAR(10)          | Master's intent: `RUNNING` or `STOPPED`; `NULL` = unset. Drives the read-time status synthesis                                                                   |
-| `status`             | VARCHAR(10)          | Agent-reported runtime state: `STOPPED`, `HEALTHY`, `UNHEALTHY`, `CRASH_LOOPED` (`STARTING`/`STOPPING` are synthesized, never stored)                             |
+| `status`             | VARCHAR(20)          | Agent-reported runtime state: `STOPPED`, `HEALTHY`, `UNHEALTHY`, `CRASH_LOOPED` (`STARTING`/`STOPPING` are synthesized, never stored)                             |
 | `config_mode`        | VARCHAR(10)          | `MANAGED` or `MANUAL`                                                                                                                                            |
 | `memory_mb`          | INT                  | RAM allocated to this container                                                                                                                                  |
 | `cpu_limit_millicores` | INT                | Hard CPU cap in millicores (cores × 1000), applied as Docker `--cpus`; `0` = unlimited                                                                          |

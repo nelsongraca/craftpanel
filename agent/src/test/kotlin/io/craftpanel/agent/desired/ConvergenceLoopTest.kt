@@ -73,7 +73,8 @@ class ConvergenceLoopTest :
             gate: WatcherGate = WatcherGate(),
             startConflictRetryDelayMs: Long = 5_000L,
             ensureRouterRunning: suspend () -> Unit = {},
-            runtimeSettings: RuntimeSettingsStore = newRuntimeSettings()
+            runtimeSettings: RuntimeSettingsStore = newRuntimeSettings(),
+            nowMillis: () -> Long = System::currentTimeMillis
         ) = ConvergenceLoop(
             store = store,
             operator = ContainerOperator(
@@ -87,7 +88,8 @@ class ConvergenceLoopTest :
             gate = gate,
             out = OutboundSink().also { it.attach(outbound) },
             scope = scope,
-            runtimeSettings = runtimeSettings
+            runtimeSettings = runtimeSettings,
+            nowMillis = nowMillis
         )
 
         fun startCmd(serverId: String = "srv-1", serverName: String = "myserver", image: String = "itzg/minecraft-server:latest", publicHostname: String = "") = startContainerCommand {
@@ -553,6 +555,51 @@ class ConvergenceLoopTest :
             channel.statuses().last().status shouldBe ServerStatusUpdate.ServerStatus.CRASH_LOOPED
             // 1 initial start + 3 budgeted restarts; the 4th and 5th crashes are not restarted.
             cm.calls.count { it == "start:craftpanel-srv-1" } shouldBe 4
+        }
+
+        test("a crash loop that starts long after an isolated crash is still detected") {
+            // Regression: the budget window used to be anchored at the server's FIRST crash and
+            // never re-anchored, so once that window lapsed every crash counted as "attempt 1" and
+            // a later crash loop restarted forever without ever reporting CRASH_LOOPED.
+            val cm = FakeContainerManager()
+            val (channel, out) = newOutbound()
+            var fakeNow = 1_000_000_000_000L
+            val loop = newLoop(cm, out, nowMillis = { fakeNow })
+
+            runBlocking {
+                loop.applyDesired(desiredRunning(spec = startCmd())).join() // start #0
+                // One isolated crash after a long stable run: restarted, counter back to 1.
+                cm.crashAfterMillis = 60 * 60_000
+                cm.killContainer("craftpanel-srv-1")
+                loop.onContainerDie("srv-1").join()
+                // Days later, the server enters a fast crash loop (each run dies immediately).
+                fakeNow += 3 * 24 * 60 * 60 * 1000L
+                cm.crashAfterMillis = 0
+                repeat(3) {
+                    cm.killContainer("craftpanel-srv-1")
+                    loop.onContainerDie("srv-1").join()
+                }
+            }
+
+            channel.statuses().last().status shouldBe ServerStatusUpdate.ServerStatus.CRASH_LOOPED
+        }
+
+        test("repeated failed starts that leave no container end in CRASH_LOOPED") {
+            // A container that is absent after an attempt is a failed start, not first-time
+            // provisioning: otherwise a create/pull loop retries forever and never reports.
+            val cm = mockk<ContainerManager>(relaxed = true) {
+                every { containerExists(any()) } returns false
+                every { createContainer(any()) } throws RuntimeException("image not available")
+            }
+            val (channel, out) = newOutbound()
+            val loop = newLoop(cm, out)
+
+            runBlocking {
+                loop.applyDesired(desiredRunning(spec = startCmd())).join() // first attempt (uncapped)
+                repeat(4) { loop.reconcileAll() } // no die event exists — the sweep retries
+            }
+
+            channel.statuses().last().status shouldBe ServerStatusUpdate.ServerStatus.CRASH_LOOPED
         }
 
         test("an explicit user restart resets the crash-restart budget") {

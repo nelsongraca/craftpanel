@@ -113,8 +113,8 @@ These values are stored in the `system_settings` database table and can be chang
 | `default_backup_max_count`    | `10`                     | Default maximum number of backups to keep per server                                          |
 | `default_port_range_start`    | `25570`                  | Lower bound of the host-port pool for new servers                                             |
 | `default_port_range_end`      | `26070`                  | Upper bound of the host-port pool for new servers                                             |
-| `restart_max_attempts`        | `5`                      | Max consecutive crash-restarts before leaving a server UNHEALTHY (0 disables). Pushed to agents live. |
-| `restart_window_seconds`      | `600`                    | Rolling window (s) for counting crashes; a gap longer than this resets the counter. Pushed to agents live. |
+| `restart_max_attempts`        | `5`                      | Max consecutive crash-restarts before the agent leaves a server `CRASH_LOOPED` (`0` disables auto-restart). Pushed to agents live. |
+| `restart_window_seconds`      | `600`                    | How long (s) a container must stay up to clear the crash history — a run this long is not a loop. Pushed to agents live. |
 | `jvm_metrics_poll_interval_seconds` | `30`               | How often each running server's JVM heap is sampled (s). Pushed to agents live.               |
 | `metrics_poll_interval_seconds` | `5`                    | Agent node/container metrics polling cadence (s). Pushed to agents live.                      |
 | `metrics_collection_concurrency` | `8`                   | Max server containers an agent samples in parallel per metrics tick. Pushed to agents live.   |

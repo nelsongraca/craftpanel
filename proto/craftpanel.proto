@@ -526,12 +526,13 @@ message RebuildSymlinksCommand {
 
 // Restart budget the agent may spend autonomously restarting a crashed server
 // while its desired state is RUNNING. Mirrors master's `restart_max_attempts` and
-// `restart_window_seconds` system settings; shipped inside every ServerDesiredState
-// so the agent always converges with the latest budget (re-read on each envelope).
+// `restart_window_seconds` system settings. The live budget travels in the
+// AgentRuntimeSettings snapshot; this field remains a backwards-compatible mirror.
 message RestartBudget {
-  // Allowed crash-restarts within one window.
+  // Maximum number of consecutive failed starts/crashes before the agent gives up.
   int32 max_attempts = 1;
-  // Window length in seconds; the attempt counter resets once the window lapses.
+  // How long (seconds) a container must stay up for its crash history to be cleared: a run this
+  // long proves the failure is not a loop. A user (re)start clears the counter too.
   int64 window_seconds = 2;
 }
 
