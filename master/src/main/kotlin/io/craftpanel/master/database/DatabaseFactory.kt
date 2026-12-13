@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import io.craftpanel.master.config.DatabaseConfig
 import io.craftpanel.master.database.migrations.backfillNotificationChannels
+import io.craftpanel.master.database.migrations.hasLegacyNotificationChannelColumns
 import io.craftpanel.master.database.migrations.migrateAlertPermissions
 import io.craftpanel.master.database.migrations.seedSystemGroups
 import io.craftpanel.master.database.schema.*
@@ -35,39 +36,44 @@ object DatabaseFactory {
         Database.connect(dataSource)
 
         transaction {
+            val legacyChannels = hasLegacyNotificationChannelColumns()
+            val tables = buildList {
+                add(Users)
+                add(RefreshTokens)
+                add(RecoveryCodes)
+                add(Groups)
+                add(GroupPermissions)
+                add(UserGroupAssignments)
+                add(Nodes)
+                add(NodeMetrics)
+                add(ServerNetworks)
+                add(Servers)
+                add(ServerEnvVars)
+                add(PortRegistry)
+                add(ProxyBackends)
+                add(ServerMods)
+                add(Backups)
+                add(ServerMigrations)
+                add(MigrationStepLog)
+                add(ServerClones)
+                add(AlertThresholds)
+                add(AlertEvents)
+                add(PushSubscriptions)
+                // A legacy channel table must keep its network_id/include_node_alerts columns until
+                // the backfill has read them; it is migrated last to drop them.
+                if (!legacyChannels) add(NotificationChannels)
+                add(NotificationChannelScopes)
+                add(AlertThresholdChannels)
+                add(ContainerMetrics)
+                add(ServerStatusEvents)
+                add(SystemSettings)
+                add(ServerJobs)
+                add(ServerExtraPorts)
+                add(TrustedDevices)
+            }
+            SchemaMigrator.migrate(*tables.toTypedArray())
             backfillNotificationChannels()
-            SchemaMigrator.migrate(
-                Users,
-                RefreshTokens,
-                RecoveryCodes,
-                Groups,
-                GroupPermissions,
-                UserGroupAssignments,
-                Nodes,
-                NodeMetrics,
-                ServerNetworks,
-                Servers,
-                ServerEnvVars,
-                PortRegistry,
-                ProxyBackends,
-                ServerMods,
-                Backups,
-                ServerMigrations,
-                MigrationStepLog,
-                ServerClones,
-                AlertThresholds,
-                AlertEvents,
-                PushSubscriptions,
-                NotificationChannels,
-                NotificationChannelScopes,
-                AlertThresholdChannels,
-                ContainerMetrics,
-                ServerStatusEvents,
-                SystemSettings,
-                ServerJobs,
-                ServerExtraPorts,
-                TrustedDevices
-            )
+            if (legacyChannels) SchemaMigrator.migrate(NotificationChannels)
             widenCustomHostnameColumn()
             widenServerStatusColumn()
             migrateAlertPermissions()

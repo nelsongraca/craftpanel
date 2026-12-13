@@ -7,28 +7,32 @@ import org.jetbrains.exposed.v1.jdbc.JdbcTransaction
 import org.slf4j.LoggerFactory
 
 /**
+ * True when `notification_channels` still carries the pre-redesign network-owned columns. The
+ * backfill must read them before `SchemaMigrator` drops them.
+ */
+fun JdbcTransaction.hasLegacyNotificationChannelColumns(): Boolean {
+    val tableExists = exec(
+        "SELECT 1 FROM information_schema.tables WHERE table_name = 'notification_channels'"
+    ) { rs -> rs.next() } ?: false
+    if (!tableExists) return false
+    return exec(
+        "SELECT 1 FROM information_schema.columns WHERE table_name = 'notification_channels' AND column_name = 'network_id'"
+    ) { rs -> rs.next() } ?: false
+}
+
+/**
  * One-time migration from network-owned notification channels to global channels with multi-scope
  * ownership and direct threshold links.
  *
- * Runs before [io.craftpanel.master.database.SchemaMigrator], while the old `network_id` and
- * `include_node_alerts` columns still exist. It creates the new tables, converts each legacy channel
- * to a `NETWORK` scope (plus `NODE` scopes when it opted into node alerts), and links it to every
- * existing threshold it covered. `SchemaMigrator` then drops the legacy columns.
+ * The new tables are created by the main schema migration while the old `network_id` and
+ * `include_node_alerts` columns still exist. This copies each legacy channel to a `NETWORK` scope
+ * (plus `NODE` scopes when it opted into node alerts) and links it to every existing threshold it
+ * covered. `SchemaMigrator` then drops the legacy columns.
  */
 fun JdbcTransaction.backfillNotificationChannels() {
     val log = LoggerFactory.getLogger("NotificationChannelMigration")
 
-    val tableExists = exec(
-        "SELECT 1 FROM information_schema.tables WHERE table_name = 'notification_channels'"
-    ) { rs -> rs.next() } ?: false
-    if (!tableExists) return
-
-    val hasNetworkId = exec(
-        "SELECT 1 FROM information_schema.columns WHERE table_name = 'notification_channels' AND column_name = 'network_id'"
-    ) { rs -> rs.next() } ?: false
-    if (!hasNetworkId) return
-
-    SchemaMigrator.migrate(NotificationChannelScopes, AlertThresholdChannels)
+    if (!hasLegacyNotificationChannelColumns()) return
 
     data class LegacyChannel(val id: String, val networkId: String, val includeNodeAlerts: Boolean)
 
