@@ -3,12 +3,14 @@
 Alert thresholds configuration and event log.
 
 Firings and resolutions are delivered in three ways: live in the panel, as browser/Web Push
-notifications from **Account → Notifications**, and through per-network outbound channels configured
-from **Networks → Notifications** (Discord, Slack, Gotify, ntfy, or a generic webhook). See
-[Notifications](../data-model/notifications.md).
+notifications from **Account → Notifications**, and through notification channels attached directly to
+each threshold (Discord, Slack, Gotify, ntfy, or a generic webhook). Channels are managed on this page
+in the **Notification Channels** section. See [Notifications](../data-model/notifications.md).
 
 Visibility is scoped: `server.alerts` (global, network, or server) controls server thresholds/events,
 and global `node.alerts` controls node thresholds/events. `system.nodes` does not grant alert access.
+Managing channels additionally requires `server.notifications` (scopeable) or global-only
+`node.notifications`.
 
 <style>
 .cp-panel { border: 1px solid var(--md-default-fg-color--lightest); border-radius: 6px; overflow: hidden; margin-bottom: 16px; }

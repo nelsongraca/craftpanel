@@ -13,7 +13,7 @@
 
 ## `alert_thresholds`
 
-Defines a condition that master monitors. When the condition is met, an `alert_events` record is created and a notification is surfaced in the UI. Firings and resolutions are also delivered to Web Push subscriptions and per-network outbound channels — see [Notifications](notifications.md).
+Defines a condition that master monitors. When the condition is met, an `alert_events` record is created and a notification is surfaced in the UI. Firings and resolutions are also delivered to Web Push subscriptions and to the notification channels attached to the threshold — see [Notifications](notifications.md).
 
 | Column            | Type               | Description                                                                           |
 |-------------------|--------------------|---------------------------------------------------------------------------------------|
@@ -45,6 +45,21 @@ A log of fired alert conditions. An event is created when a threshold is crossed
 | `resolved_at`  | TIMESTAMPTZ | `NULL` if the condition is still active                   |
 | `message`      | TEXT        | Human-readable description, e.g. `Node node1: RAM at 94%` |
 
+## `alert_threshold_channels`
+
+A direct many-to-many link naming exactly the notification channels a threshold delivers to. Creating
+or replacing the links is done with `PATCH /alerts/thresholds/{id}/channels`; every attached channel
+must be enabled and its ownership scopes must cover the threshold's scope.
+
+| Column         | Type | Description                           |
+|----------------|------|---------------------------------------|
+| `threshold_id` | UUID | FK → `alert_thresholds`, CASCADE      |
+| `channel_id`   | UUID | FK → `notification_channels`, CASCADE |
+
 ## Permissions
 
 `server.alerts` governs server-scoped thresholds/events and delivery; it is scopeable via group assignments (GLOBAL = all servers, NETWORK = servers in one network, SERVER = one server). `node.alerts` governs node-scoped thresholds/events and delivery and is global-only. `system.nodes` is node management and does not grant alert access. The API returns only rows the caller may manage.
+
+Creating and managing notification channels themselves requires `server.notifications` (scopeable) or
+`node.notifications` (global-only) — `server.alerts` alone can attach a compatible existing channel to
+a threshold but cannot create or edit one.

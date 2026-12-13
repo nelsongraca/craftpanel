@@ -12,6 +12,14 @@ vi.mock("@/lib/generated/sdk.gen", () => ({
     listAlertScopes: vi.fn(),
     createAlertThreshold: vi.fn(),
     deleteAlertThreshold: vi.fn(),
+    listAttachableNotificationChannels: vi.fn(),
+    listNotificationChannels: vi.fn(),
+    listNotificationChannelScopes: vi.fn(),
+    deleteNotificationChannel: vi.fn(),
+    testNotificationChannel: vi.fn(),
+    createNotificationChannel: vi.fn(),
+    updateNotificationChannel: vi.fn(),
+    updateAlertThresholdChannels: vi.fn(),
 }));
 
 vi.mock("@/lib/ws-context", () => ({
@@ -20,6 +28,8 @@ vi.mock("@/lib/ws-context", () => ({
 
 import {
     listAlertThresholds, listAlertEvents, listAlertScopes, createAlertThreshold, deleteAlertThreshold,
+    listAttachableNotificationChannels, listNotificationChannels, listNotificationChannelScopes,
+    createNotificationChannel, updateAlertThresholdChannels,
 } from "@/lib/generated/sdk.gen";
 import type {AlertScopeTargetsResponse} from "@/lib/generated/types.gen";
 import AlertsPage from "../page";
@@ -36,6 +46,7 @@ function threshold(overrides: Record<string, unknown> = {}): Record<string, unkn
         threshold_value: 80,
         threshold_state: null,
         created_at: "2026-06-01T00:00:00Z",
+        channels: [],
         ...overrides,
     };
 }
@@ -64,17 +75,26 @@ async function renderWith(
         thresholds?: Record<string, unknown>[];
         events?: Record<string, unknown>[];
         scopes?: AlertScopeTargetsResponse;
+        channels?: Record<string, unknown>[];
+        channelScopes?: Record<string, unknown>;
+        attachable?: Record<string, unknown>[];
     } = {},
 ) {
     const {
         thresholds: t = [threshold()],
         events: e = [event()],
         scopes: s = {nodes: [], servers: []},
+        channels: c = [],
+        channelScopes: cs = {all_servers: false, networks: [], servers: [], all_nodes: false, nodes: []},
+        attachable: a = [],
     } = mocks;
 
     vi.mocked(listAlertThresholds).mockResolvedValue({data: {thresholds: t}} as never);
     vi.mocked(listAlertEvents).mockResolvedValue({data: {events: e}} as never);
     vi.mocked(listAlertScopes).mockResolvedValue({data: s} as never);
+    vi.mocked(listAttachableNotificationChannels).mockResolvedValue({data: {channels: a}} as never);
+    vi.mocked(listNotificationChannels).mockResolvedValue({data: {channels: c}} as never);
+    vi.mocked(listNotificationChannelScopes).mockResolvedValue({data: cs} as never);
 
     const result = render(<AlertsPage/>);
 
@@ -96,10 +116,13 @@ describe("AlertsPage", () => {
             vi.mocked(listAlertThresholds).mockReturnValue(def.promise as never);
             vi.mocked(listAlertEvents).mockResolvedValue({data: {events: []}} as never);
             vi.mocked(listAlertScopes).mockResolvedValue({data: {nodes: [], servers: []}} as never);
+            vi.mocked(listAttachableNotificationChannels).mockResolvedValue({data: {channels: []}} as never);
+            vi.mocked(listNotificationChannels).mockResolvedValue({data: {channels: []}} as never);
+            vi.mocked(listNotificationChannelScopes).mockReturnValue(new Promise(() => {}) as never);
 
             render(<AlertsPage/>);
 
-            expect(screen.getAllByText("Loading…").length).toBe(2);
+            expect(screen.getAllByText("Loading…").length).toBe(3);
 
             def.resolve({data: {thresholds: []}});
             await waitFor(() => {
@@ -454,6 +477,101 @@ describe("AlertsPage", () => {
                 });
             });
             expect(vi.mocked(createAlertThreshold).mock.calls[0][0]?.body).not.toHaveProperty("threshold_value");
+        });
+    });
+
+    describe("Notification channels", () => {
+        it("renders channel chips on a threshold row", async () => {
+            await renderWith({
+                thresholds: [
+                    threshold({channels: [{id: "ch-1", name: "Ops", type: "DISCORD"}]}),
+                ],
+                events: [],
+            });
+
+            expect(screen.getAllByText("Ops").length).toBeGreaterThan(0);
+        });
+
+        it("opens the threshold channel picker and saves the selection", async () => {
+            const updated = threshold({
+                channels: [{id: "ch-1", name: "Ops", type: "DISCORD"}],
+            });
+            vi.mocked(updateAlertThresholdChannels).mockResolvedValue({data: updated} as never);
+
+            await renderWith({
+                thresholds: [threshold()],
+                events: [],
+                attachable: [{id: "ch-1", name: "Ops", type: "DISCORD"}],
+            });
+
+            const user = userEvent.setup();
+            await user.click(screen.getAllByTitle("Edit channels")[0]);
+
+            await waitFor(() => {
+                expect(screen.getByText("Channels — Node 1")).toBeInTheDocument();
+            });
+
+            await user.click(screen.getByRole("checkbox"));
+            await user.click(screen.getByRole("button", {name: "Save"}));
+
+            await waitFor(() => {
+                expect(updateAlertThresholdChannels).toHaveBeenCalledWith({
+                    path: {id: "th-1"},
+                    body: {channel_ids: ["ch-1"]},
+                });
+            });
+        });
+
+        it("lists manageable channels and creates a new one with scopes", async () => {
+            vi.mocked(createNotificationChannel).mockResolvedValue({data: {}} as never);
+
+            await renderWith({
+                thresholds: [],
+                events: [],
+                channels: [
+                    {
+                        id: "ch-1",
+                        type: "DISCORD",
+                        name: "Ops",
+                        url: "https://discord.com",
+                        has_secret: true,
+                        config: {},
+                        enabled: true,
+                        scopes: [{type: "ALL_SERVERS", name: "All servers"}],
+                        can_manage: true,
+                        last_error: null,
+                        last_success_at: null,
+                    },
+                ],
+                channelScopes: {all_servers: true, networks: [], servers: [], all_nodes: false, nodes: []},
+            });
+
+            await waitFor(() => {
+                expect(screen.getAllByText("Ops").length).toBeGreaterThan(0);
+            });
+
+            const user = userEvent.setup();
+            await user.click(screen.getByRole("button", {name: "Add channel"}));
+            await waitFor(() => {
+                expect(screen.getByText("New Channel")).toBeInTheDocument();
+            });
+
+            await user.type(screen.getByPlaceholderText("Ops alerts"), "Team alerts");
+            await user.type(screen.getByPlaceholderText("https://example.com/webhook"), "https://example.test/hook");
+            await user.click(screen.getByRole("checkbox"));
+            const addButtons = screen.getAllByRole("button", {name: "Add channel"});
+            await user.click(addButtons[addButtons.length - 1]);
+
+            await waitFor(() => {
+                expect(createNotificationChannel).toHaveBeenCalledWith({
+                    body: expect.objectContaining({
+                        type: "GENERIC",
+                        name: "Team alerts",
+                        url: "https://example.test/hook",
+                        scopes: [{type: "ALL_SERVERS"}],
+                    }),
+                });
+            });
         });
     });
 

@@ -143,6 +143,34 @@ export const adminHandlers = [
         HttpResponse.json({thresholds: clone(fakeAlertThresholds)})
     ),
 
+    http.get("/api/notification-channels", () =>
+        HttpResponse.json({channels: []})
+    ),
+
+    http.get("/api/notification-channels/scopes", () =>
+        HttpResponse.json({all_servers: false, networks: [], servers: [], all_nodes: false, nodes: []})
+    ),
+
+    http.get("/api/notification-channels/attachable", () =>
+        HttpResponse.json({channels: []})
+    ),
+
+    http.patch("/api/alerts/thresholds/:id/channels", async ({params, request}) => {
+        const body = (await request.json()) as {channel_ids?: string[]};
+        return HttpResponse.json({
+            id: params.id,
+            scope_type: "NODE",
+            scope_id: "node-1",
+            scope_name: "node-1",
+            can_manage: true,
+            metric: "cpu_percent",
+            threshold_value: 90,
+            threshold_state: null,
+            created_at: "2025-01-01T00:00:00Z",
+            channels: (body.channel_ids ?? []).map((id) => ({id, name: id, type: "GENERIC"})),
+        });
+    }),
+
     http.post("/api/alerts/thresholds", async ({request}) => {
         const body = (await request.json()) as {
             scope_type: string;
@@ -161,6 +189,7 @@ export const adminHandlers = [
             threshold_value: body.threshold_value ?? null,
             threshold_state: body.threshold_state ?? null,
             created_at: new Date().toISOString(),
+            channels: [],
         } as AlertThresholdResponse;
         return HttpResponse.json(created, {status: 201});
     }),

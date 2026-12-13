@@ -21,7 +21,7 @@ class NotificationDispatcher(
     private val agentEvents: SharedFlow<AgentEvent>,
     private val contextFactory: AlertContextFactory,
     private val webPushSender: WebPushSender,
-    private val channelRouter: NetworkChannelRouter,
+    private val channelRouter: ThresholdChannelRouter,
     private val workerCount: Int = 4
 ) {
 

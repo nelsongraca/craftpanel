@@ -19,6 +19,22 @@ enum class NotificationChannelType {
     }
 }
 
+/** Where a channel may be attached and who may manage it. */
+enum class NotificationChannelScopeType {
+    ALL_SERVERS,
+    NETWORK,
+    SERVER,
+    ALL_NODES,
+    NODE;
+
+    companion object {
+
+        fun parse(raw: String): NotificationChannelScopeType? = entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+    }
+}
+
+data class NotificationChannelScope(val type: NotificationChannelScopeType, val id: Uuid?)
+
 /**
  * Non-secret provider options. Stored as JSON in `notification_channels.config`; secrets live in
  * the encrypted column and never appear here.
@@ -39,18 +55,17 @@ data class PushSubscriptionRow(
 )
 
 /** A channel after its secret has been decrypted and the effective target URL resolved. */
-data class ResolvedChannel(val id: Uuid, val networkId: Uuid, val type: NotificationChannelType, val name: String, val url: String, val secret: String?, val config: NotificationChannelConfig)
+data class ResolvedChannel(val id: Uuid, val type: NotificationChannelType, val name: String, val url: String, val secret: String?, val config: NotificationChannelConfig)
 
 data class NotificationChannelRow(
     val id: Uuid,
-    val networkId: Uuid,
     val type: NotificationChannelType,
     val name: String,
     val url: String,
     val secretEncrypted: String?,
     val config: NotificationChannelConfig,
     val enabled: Boolean,
-    val includeNodeAlerts: Boolean,
+    val scopes: List<NotificationChannelScope>,
     val lastError: String?,
     val lastSuccessAt: String?
 )

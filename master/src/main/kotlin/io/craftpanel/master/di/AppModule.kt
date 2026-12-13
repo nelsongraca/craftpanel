@@ -163,6 +163,7 @@ val appModule = module {
     }
     single<PushSubscriptionRepository> { PushSubscriptionRepositoryImpl() }
     single<NotificationChannelRepository> { NotificationChannelRepositoryImpl() }
+    single<AlertThresholdChannelRepository> { AlertThresholdChannelRepositoryImpl() }
     single<VapidKeyRepository> { VapidKeyRepositoryImpl() }
     single { VapidKeyProvider(get<AppConfig>().push, get(), get(), get()) }
     single<PushTransport> { WebPushTransport(get()) }
@@ -170,7 +171,7 @@ val appModule = module {
     single { WebPushSender(get(), get(), get(), get(named("notificationJson"))) }
     single { AlertContextFactory(get(), get(), get()) }
     single { NotificationChannelSender(get(), get(named("notificationJson")), get(named("notificationHttpClient"))) }
-    single { NetworkChannelRouter(get(), get(), get()) }
+    single { ThresholdChannelRouter(get(), get(), get()) }
     single(createdAtStart = true) {
         NotificationDispatcher(
             agentEvents = get<AgentRegistry>().agentEvents,
@@ -180,7 +181,7 @@ val appModule = module {
         ).also { it.start(get(named("appScope"))) }
     }
     single { PushSubscriptionService(get()) }
-    single { NotificationChannelService(get(), get(), get(), get()) }
+    single { NotificationChannelService(get(), get(), get(), get(), get(), get()) }
 
     // Bounded time-series: prunes status history + metrics past `metric_retention_days`.
     single(createdAtStart = true) {
@@ -229,7 +230,7 @@ val appModule = module {
             groupRepository = get()
         )
     }
-    single { AlertService(alertRepository = get(), nodeRepository = get(), serverRepository = get()) }
+    single { AlertService(alertRepository = get(), nodeRepository = get(), serverRepository = get(), channelRepository = get(), thresholdChannelRepository = get()) }
     single { ModService(modRepository = get(), serverRepository = get()) }
     single { ClientPackService(serverRepository = get(), modRepository = get(), envVarsRepository = get()) }
 

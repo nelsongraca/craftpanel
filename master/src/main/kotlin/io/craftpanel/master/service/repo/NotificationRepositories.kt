@@ -1,7 +1,9 @@
 package io.craftpanel.master.service.repo
 
+import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.notifications.NotificationChannelConfig
 import io.craftpanel.master.notifications.NotificationChannelRow
+import io.craftpanel.master.notifications.NotificationChannelScope
 import io.craftpanel.master.notifications.NotificationChannelType
 import io.craftpanel.master.notifications.PushSubscriptionRow
 import kotlin.time.Instant
@@ -21,24 +23,36 @@ interface PushSubscriptionRepository {
 
 interface NotificationChannelRepository {
 
-    fun listByNetwork(networkId: Uuid): List<NotificationChannelRow>
-    fun listEnabledByNetworks(networkIds: List<Uuid>): List<NotificationChannelRow>
+    fun listAll(): List<NotificationChannelRow>
     fun findById(id: Uuid): NotificationChannelRow?
+    fun findByIds(ids: List<Uuid>): List<NotificationChannelRow>
+
     fun create(
-        networkId: Uuid,
         type: NotificationChannelType,
         name: String,
         url: String,
         secretEncrypted: String?,
         config: NotificationChannelConfig,
-        includeNodeAlerts: Boolean
+        enabled: Boolean,
+        scopes: List<NotificationChannelScope>
     ): NotificationChannelRow
 
-    fun update(id: Uuid, name: String, url: String, secretEncrypted: String?, config: NotificationChannelConfig, enabled: Boolean, includeNodeAlerts: Boolean): NotificationChannelRow
+    fun update(id: Uuid, name: String, url: String, secretEncrypted: String?, config: NotificationChannelConfig, enabled: Boolean, scopes: List<NotificationChannelScope>): NotificationChannelRow
 
     fun delete(id: Uuid)
     fun recordSuccess(id: Uuid, at: Instant)
     fun recordFailure(id: Uuid, error: String)
+
+    /** Enabled channels whose ownership scopes cover [scopeType]/[scopeId]. */
+    fun listEnabledAttachable(scopeType: ScopeType, scopeId: Uuid, networkId: Uuid?): List<NotificationChannelRow>
+}
+
+interface AlertThresholdChannelRepository {
+
+    fun listChannelIds(thresholdId: Uuid): List<Uuid>
+    fun listChannelIdsByThresholds(thresholdIds: List<Uuid>): Map<Uuid, List<Uuid>>
+    fun replaceForThreshold(thresholdId: Uuid, channelIds: List<Uuid>)
+    fun deleteForThreshold(thresholdId: Uuid)
 }
 
 interface VapidKeyRepository {

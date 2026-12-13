@@ -2,13 +2,28 @@
 
 Base path: `/api/alerts`
 
-| Method | Path                      | Permission                          | Description                          |
-|--------|---------------------------|-------------------------------------|--------------------------------------|
-| GET    | `/alerts/thresholds`      | `server.alerts` (scoped) or `node.alerts` | List alert thresholds visible to the caller |
-| POST   | `/alerts/thresholds`      | `server.alerts` (scoped) or `node.alerts` | Create an alert threshold            |
-| DELETE | `/alerts/thresholds/{id}` | `server.alerts` (scoped) or `node.alerts` | Delete a threshold                   |
-| GET    | `/alerts/events`          | `server.alerts` (scoped) or `node.alerts` | List visible alert events            |
-| GET    | `/alerts/scopes`          | `server.alerts` (scoped) or `node.alerts` | List nodes/servers the caller can configure |
+| Method | Path                               | Permission                                | Description                                  |
+|--------|------------------------------------|-------------------------------------------|----------------------------------------------|
+| GET    | `/alerts/thresholds`               | `server.alerts` (scoped) or `node.alerts` | List alert thresholds visible to the caller   |
+| POST   | `/alerts/thresholds`               | `server.alerts` (scoped) or `node.alerts` | Create an alert threshold                     |
+| DELETE | `/alerts/thresholds/{id}`          | `server.alerts` (scoped) or `node.alerts` | Delete a threshold                            |
+| PATCH  | `/alerts/thresholds/{id}/channels` | `server.alerts` (scoped) or `node.alerts` | Replace the threshold's notification channels |
+| GET    | `/alerts/events`                   | `server.alerts` (scoped) or `node.alerts` | List visible alert events                     |
+| GET    | `/alerts/scopes`                   | `server.alerts` (scoped) or `node.alerts` | List nodes/servers the caller can configure   |
+
+Notification channels live under `/api/notification-channels` and require `server.notifications`
+(scopeable) or `node.notifications` (global-only); `server.alerts` / `node.alerts` is enough to attach
+a compatible channel.
+
+| Method | Path                                     | Permission                                   | Description                                  |
+|--------|------------------------------------------|----------------------------------------------|----------------------------------------------|
+| GET    | `/notification-channels`                 | `server.notifications` or `node.notifications` | List channels the caller can manage        |
+| POST   | `/notification-channels`                 | same                                         | Create a channel with one or more scopes     |
+| PATCH  | `/notification-channels/{id}`            | same, for **every** scope the channel owns   | Update a channel                             |
+| DELETE | `/notification-channels/{id}`            | same, for **every** scope the channel owns   | Delete a channel                             |
+| POST   | `/notification-channels/{id}/test`       | same, for **every** scope the channel owns   | Send a test notification                     |
+| GET    | `/notification-channels/scopes`          | `server.notifications` or `node.notifications` | List scopes the caller may create channels for |
+| GET    | `/notification-channels/attachable`      | `server.alerts` (SERVER) or `node.alerts` (NODE) | List channels attachable to a threshold scope |
 
 `server.alerts` is scopeable: a GLOBAL group assignment covers every server, a NETWORK assignment covers that network's servers, and a SERVER assignment covers one server. `node.alerts` is global-only. `system.nodes` governs node management and does not grant alert access.
 
@@ -32,7 +47,8 @@ Node and server metrics are available via their respective endpoints — see [No
       "metric": "ram_percent",
       "threshold_value": 90,
       "threshold_state": null,
-      "created_at": "2026-05-04T10:00:00Z"
+      "created_at": "2026-05-04T10:00:00Z",
+      "channels": [{"id": "<channel-uuid>", "name": "Ops", "type": "DISCORD"}]
     },
     {
       "id": "<uuid>",
@@ -43,7 +59,8 @@ Node and server metrics are available via their respective endpoints — see [No
       "metric": "server_health",
       "threshold_value": null,
       "threshold_state": "UNHEALTHY",
-      "created_at": "2026-05-04T10:00:00Z"
+      "created_at": "2026-05-04T10:00:00Z",
+      "channels": []
     }
   ]
 }
@@ -62,11 +79,13 @@ Exactly one of `threshold_value` or `threshold_state` must be provided.
   "scope_type": "NODE",
   "scope_id": "<node-uuid>",
   "metric": "ram_percent",
-  "threshold_value": 90
+  "threshold_value": 90,
+  "channel_ids": ["<channel-uuid>"]
 }
 ```
 
-Fires when the metric exceeds the value.
+Fires when the metric exceeds the value. `channel_ids` is optional; each channel must be enabled and
+its ownership scopes must cover the threshold scope.
 
 **Request — state-based threshold:**
 
@@ -84,6 +103,18 @@ Fires when the metric equals the specified state string.
 **Response `201`:** threshold object.
 
 **Errors:** `422` if both or neither of `threshold_value` and `threshold_state` are provided; `403` if the caller lacks alert access to the target scope.
+
+---
+
+## `PATCH /alerts/thresholds/{id}/channels`
+
+Replaces the full set of channels attached to a threshold.
+
+```json
+{"channel_ids": ["<channel-uuid>"]}
+```
+
+An empty list detaches every channel. **Response `200`:** the updated threshold, including `channels`.
 
 ---
 

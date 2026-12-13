@@ -43,7 +43,6 @@ class NotificationChannelSender(private val cipher: SecretCipher, private val js
         }
         val resolved = ResolvedChannel(
             id = channel.id,
-            networkId = channel.networkId,
             type = channel.type,
             name = channel.name,
             url = effectiveUrl,
@@ -53,7 +52,7 @@ class NotificationChannelSender(private val cipher: SecretCipher, private val js
         execute(channel, ChannelPayloads.build(resolved, notification, json))
     }
 
-    suspend fun test(channel: NotificationChannelRow, networkName: String?): DeliveryOutcome {
+    suspend fun test(channel: NotificationChannelRow): DeliveryOutcome {
         val now = Clock.System.now()
             .toString()
         val notification = AlertNotification(
@@ -63,8 +62,8 @@ class NotificationChannelSender(private val cipher: SecretCipher, private val js
             scopeId = Uuid.random(),
             scopeLabel = "SERVER",
             targetName = channel.name,
-            networkId = channel.networkId,
-            networkName = networkName,
+            networkId = null,
+            networkName = null,
             metric = "test",
             message = "This is a test notification from CraftPanel (${channel.type.name.lowercase()}).",
             firedAt = now,

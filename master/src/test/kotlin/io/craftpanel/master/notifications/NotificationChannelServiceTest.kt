@@ -3,26 +3,33 @@ package io.craftpanel.master.notifications
 import io.craftpanel.master.TestDatabase
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.crypto.SecretCipher
+import io.craftpanel.master.database.schema.GroupPermissions
+import io.craftpanel.master.database.schema.Groups
 import io.craftpanel.master.database.schema.Nodes
 import io.craftpanel.master.database.schema.ServerNetworks
 import io.craftpanel.master.database.schema.Servers
-import io.craftpanel.master.service.ConflictException
+import io.craftpanel.master.database.schema.UserGroupAssignments
+import io.craftpanel.master.database.schema.Users
+import io.craftpanel.master.service.ForbiddenException
 import io.craftpanel.master.service.UnprocessableException
+import io.craftpanel.master.service.repo.impl.AlertThresholdChannelRepositoryImpl
 import io.craftpanel.master.service.repo.impl.NetworkRepositoryImpl
+import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
 import io.craftpanel.master.service.repo.impl.NotificationChannelRepositoryImpl
 import io.craftpanel.master.service.repo.impl.ServerRepositoryImpl
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.uuid.Uuid
 
@@ -32,6 +39,8 @@ class NotificationChannelServiceTest :
         val channelRepository = NotificationChannelRepositoryImpl()
         val networkRepository = NetworkRepositoryImpl()
         val serverRepository = ServerRepositoryImpl()
+        val nodeRepository = NodeRepositoryImpl()
+        val thresholdChannelRepository = AlertThresholdChannelRepositoryImpl()
         val cipher = SecretCipher(ByteArray(32) { 7 })
         val httpClient = HttpClient(MockEngine) {
             engine {
@@ -39,168 +48,233 @@ class NotificationChannelServiceTest :
             }
         }
         val sender = NotificationChannelSender(cipher, Json { encodeDefaults = true }, httpClient, retryDelaysMs = emptyList())
-        val router = NetworkChannelRouter(channelRepository, serverRepository, sender)
-        val service = NotificationChannelService(channelRepository, networkRepository, cipher, router)
+        val service = NotificationChannelService(
+            channelRepository = channelRepository,
+            networkRepository = networkRepository,
+            serverRepository = serverRepository,
+            nodeRepository = nodeRepository,
+            cipher = cipher,
+            router = ThresholdChannelRouter(thresholdChannelRepository, channelRepository, sender)
+        )
 
         beforeTest {
             TestDatabase.initIfNeeded()
             TestDatabase.reset()
         }
 
-        fun createNetwork(name: String = "network-${Uuid.random()}"): Uuid = transaction {
+        fun createUser(email: String = "user-${Uuid.random()}@example.com"): Uuid = transaction {
+            Users.insert {
+                it[Users.username] = email.substringBefore('@')
+                it[Users.email] = email
+                it[Users.passwordHash] = "hash"
+                it[Users.isActive] = true
+            }[Users.id].value
+        }
+
+        fun assignGroup(userId: Uuid, groupName: String, scopeType: String = "GLOBAL", scopeId: Uuid? = null) = transaction {
+            val groupId = Groups.selectAll()
+                .where { Groups.name eq groupName }
+                .first()[Groups.id]
+            UserGroupAssignments.insert {
+                it[UserGroupAssignments.userId] = userId
+                it[UserGroupAssignments.groupId] = groupId
+                it[UserGroupAssignments.scopeType] = scopeType
+                it[UserGroupAssignments.scopeId] = scopeId
+            }
+        }
+
+        fun assignCustomGroup(userId: Uuid, permissions: List<String>, scopeType: String = "GLOBAL", scopeId: Uuid? = null) {
+            val groupId = transaction {
+                val id = Groups.insert {
+                    it[Groups.name] = "custom-${Uuid.random()}"
+                    it[Groups.isSystem] = false
+                }[Groups.id]
+                permissions.forEach { permission ->
+                    GroupPermissions.insert {
+                        it[GroupPermissions.groupId] = id
+                        it[GroupPermissions.permission] = permission
+                    }
+                }
+                id
+            }
+            transaction {
+                UserGroupAssignments.insert {
+                    it[UserGroupAssignments.userId] = userId
+                    it[UserGroupAssignments.groupId] = groupId
+                    it[UserGroupAssignments.scopeType] = scopeType
+                    it[UserGroupAssignments.scopeId] = scopeId
+                }
+            }
+        }
+
+        fun createNetwork(name: String): Uuid = transaction {
             ServerNetworks.insert { it[ServerNetworks.name] = name }[ServerNetworks.id].value
         }
 
-        fun createNode(): Uuid = transaction {
+        fun createNode(name: String = "node-${Uuid.random()}"): Uuid = transaction {
             Nodes.insert {
-                it[Nodes.hostname] = "node-${Uuid.random()}"
-                it[Nodes.displayName] = "node"
+                it[Nodes.hostname] = name
+                it[Nodes.displayName] = name
                 it[Nodes.publicIp] = "1.2.3.4"
                 it[Nodes.privateIp] = "10.0.0.1"
-                it[Nodes.tokenHash] = Uuid.random().toString().repeat(2).take(64)
+                it[Nodes.tokenHash] = "a".repeat(64)
                 it[Nodes.status] = "ACTIVE"
             }[Nodes.id].value
         }
 
-        fun createServer(nodeId: Uuid, networkId: Uuid): Uuid = transaction {
+        fun createServer(nodeId: Uuid, networkId: Uuid?, name: String = "server-${Uuid.random()}"): Uuid = transaction {
             Servers.insert {
                 it[Servers.nodeId] = nodeId
                 it[Servers.networkId] = networkId
-                it[Servers.name] = "server-${Uuid.random()}"
+                it[Servers.name] = name
+                it[Servers.displayName] = name
                 it[Servers.hostPort] = 25565
                 it[Servers.memoryMb] = 1024
             }[Servers.id].value
         }
 
-        fun discordRequest(name: String = "Discord") = CreateNotificationChannelRequest(
-            type = NotificationChannelType.DISCORD,
+        fun scope(type: NotificationChannelScopeType, id: Uuid? = null) = NotificationChannelScopeRequest(type, id?.toString())
+
+        fun createRequest(
+            name: String = "channel-${Uuid.random()}",
+            type: NotificationChannelType = NotificationChannelType.GENERIC,
+            scopes: List<NotificationChannelScopeRequest>,
+            url: String = "https://example.test/hook"
+        ) = CreateNotificationChannelRequest(
+            type = type,
             name = name,
-            secret = "https://discord.com/api/webhooks/123456/very-secret-token"
+            url = url,
+            scopes = scopes
         )
 
-        test("discord webhook URLs are stored encrypted and only the origin is returned") {
-            val networkId = createNetwork()
-            val created = service.create(networkId, discordRequest())
+        test("a network-scoped admin can create and manage only that network's channel") {
+            val networkA = createNetwork("net-a")
+            val networkB = createNetwork("net-b")
+            val node = createNode()
+            createServer(node, networkA, "alpha")
+            val adminA = createUser()
+            assignGroup(adminA, "Server Admin", "NETWORK", networkA)
+            val adminB = createUser()
+            assignGroup(adminB, "Server Admin", "NETWORK", networkB)
 
+            val created = service.create(adminA, createRequest(scopes = listOf(scope(NotificationChannelScopeType.NETWORK, networkA))))
+            created.scopes.single().type shouldBe NotificationChannelScopeType.NETWORK
+            created.canManage shouldBe true
+
+            service.listManageable(adminA).size shouldBe 1
+            service.listManageable(adminB).size shouldBe 0
+            shouldThrow<ForbiddenException> {
+                service.update(adminB, Uuid.parse(created.id), UpdateNotificationChannelRequest(name = "nope"))
+            }
+        }
+
+        test("a server-scoped admin cannot create a network or all-servers channel") {
+            val network = createNetwork("net")
+            val node = createNode()
+            val server = createServer(node, network)
+            val admin = createUser()
+            assignGroup(admin, "Server Admin", "SERVER", server)
+
+            service.create(admin, createRequest(scopes = listOf(scope(NotificationChannelScopeType.SERVER, server))))
+
+            shouldThrow<ForbiddenException> {
+                service.create(admin, createRequest(scopes = listOf(scope(NotificationChannelScopeType.NETWORK, network))))
+            }
+            shouldThrow<ForbiddenException> {
+                service.create(admin, createRequest(scopes = listOf(scope(NotificationChannelScopeType.ALL_SERVERS))))
+            }
+        }
+
+        test("a global server admin can create all-servers and specific scopes") {
+            val network = createNetwork("net")
+            val node = createNode()
+            val server = createServer(node, network)
+            val admin = createUser()
+            assignGroup(admin, "Server Admin")
+
+            val created = service.create(admin, createRequest(scopes = listOf(scope(NotificationChannelScopeType.ALL_SERVERS))))
+            created.canManage shouldBe true
+            service.create(admin, createRequest(scopes = listOf(scope(NotificationChannelScopeType.SERVER, server))))
+
+            shouldThrow<UnprocessableException> {
+                service.create(
+                    admin,
+                    createRequest(scopes = listOf(scope(NotificationChannelScopeType.ALL_SERVERS), scope(NotificationChannelScopeType.NETWORK, network)))
+                )
+            }
+        }
+
+        test("node scopes require node.notifications") {
+            val node = createNode()
+            val serverAdmin = createUser()
+            assignGroup(serverAdmin, "Server Admin")
+            shouldThrow<ForbiddenException> {
+                service.create(serverAdmin, createRequest(scopes = listOf(scope(NotificationChannelScopeType.ALL_NODES))))
+            }
+
+            val nodeUser = createUser()
+            assignCustomGroup(nodeUser, listOf("node.notifications"))
+            val created = service.create(nodeUser, createRequest(scopes = listOf(scope(NotificationChannelScopeType.NODE, node))))
+            created.canManage shouldBe true
+        }
+
+        test("channel secrets are encrypted and masked") {
+            val network = createNetwork("net")
+            val admin = createUser()
+            assignGroup(admin, "Server Admin")
+            val created = service.create(
+                admin,
+                CreateNotificationChannelRequest(
+                    type = NotificationChannelType.DISCORD,
+                    name = "discord",
+                    secret = "https://discord.com/api/webhooks/123/secret-token",
+                    scopes = listOf(scope(NotificationChannelScopeType.NETWORK, network))
+                )
+            )
             created.url shouldBe "https://discord.com"
             created.hasSecret shouldBe true
             val stored = channelRepository.findById(Uuid.parse(created.id))!!.secretEncrypted!!
             stored shouldStartWith "enc:v1:"
-            stored shouldNotContain "very-secret-token"
         }
 
-        test("duplicate channel names are rejected case-insensitively") {
-            val networkId = createNetwork()
-            service.create(networkId, discordRequest("Alerts"))
-            shouldThrow<ConflictException> { service.create(networkId, discordRequest("alerts")) }
-        }
-
-        test("ntfy requires a topic and defaults the server URL") {
-            val networkId = createNetwork()
-            shouldThrow<UnprocessableException> {
-                service.create(
-                    networkId,
-                    CreateNotificationChannelRequest(type = NotificationChannelType.NTFY, name = "ntfy")
-                )
-            }
-            val created = service.create(
-                networkId,
-                CreateNotificationChannelRequest(
-                    type = NotificationChannelType.NTFY,
-                    name = "ntfy",
-                    config = NotificationChannelConfig(topic = "craftpanel")
-                )
-            )
-            created.url shouldBe "https://ntfy.sh"
-        }
-
-        test("clearing a discord secret is rejected because the webhook URL is mandatory") {
-            val networkId = createNetwork()
-            val created = service.create(networkId, discordRequest())
-            shouldThrow<UnprocessableException> {
-                service.update(
-                    networkId,
-                    Uuid.parse(created.id),
-                    UpdateNotificationChannelRequest(clearSecret = true)
-                )
+        test("duplicate names are rejected globally") {
+            val network = createNetwork("net")
+            val admin = createUser()
+            assignGroup(admin, "Server Admin")
+            service.create(admin, createRequest(name = "Ops", scopes = listOf(scope(NotificationChannelScopeType.NETWORK, network))))
+            shouldThrow<io.craftpanel.master.service.ConflictException> {
+                service.create(admin, createRequest(name = "ops", scopes = listOf(scope(NotificationChannelScopeType.NETWORK, network))))
             }
         }
 
-        test("update can replace a secret without exposing it") {
-            val networkId = createNetwork()
-            val created = service.create(
-                networkId,
-                CreateNotificationChannelRequest(
-                    type = NotificationChannelType.GENERIC,
-                    name = "Generic",
-                    url = "https://example.test/hook",
-                    secret = "first"
-                )
-            )
-            val updated = service.update(
-                networkId,
-                Uuid.parse(created.id),
-                UpdateNotificationChannelRequest(secret = "second")
-            )
-            updated.hasSecret shouldBe true
-            service.list(networkId).single().hasSecret shouldBe true
+        test("a channel needs at least one scope") {
+            val admin = createUser()
+            assignGroup(admin, "Server Admin")
+            shouldThrow<UnprocessableException> {
+                service.create(admin, createRequest(scopes = emptyList()))
+            }
         }
 
-        test("server alerts route only to the server's network channels") {
-            val networkA = createNetwork()
-            val networkB = createNetwork()
+        test("attachable channels respect threshold scope") {
+            val network = createNetwork("net")
             val node = createNode()
-            createServer(node, networkA)
-            val channelA = service.create(networkA, discordRequest("A"))
-            service.create(networkB, discordRequest("B"))
+            val server = createServer(node, network)
+            val admin = createUser()
+            assignGroup(admin, "Server Admin")
+            val allServers = service.create(admin, createRequest(name = "all", scopes = listOf(scope(NotificationChannelScopeType.ALL_SERVERS))))
+            val networkChannel = service.create(admin, createRequest(name = "net", scopes = listOf(scope(NotificationChannelScopeType.NETWORK, network))))
+            val serverChannel = service.create(admin, createRequest(name = "srv", scopes = listOf(scope(NotificationChannelScopeType.SERVER, server))))
 
-            val notification = AlertNotification(
-                eventId = "e1", thresholdId = "t1", scope = ScopeType.SERVER, scopeId = Uuid.random(),
-                scopeLabel = "SERVER", targetName = "srv", networkId = networkA, networkName = "A",
-                metric = "cpu", message = "high", firedAt = "2026-01-01T00:00:00Z", resolvedAt = null, urlPath = "/servers/1"
-            )
-            router.channelsFor(notification).map { it.id.toString() } shouldContainExactlyInAnyOrder listOf(channelA.id)
-        }
+            val nodeUser = createUser()
+            assignCustomGroup(nodeUser, listOf("node.alerts", "node.notifications"))
+            val allNodes = service.create(nodeUser, createRequest(name = "all-nodes", scopes = listOf(scope(NotificationChannelScopeType.ALL_NODES))))
+            val nodeChannel = service.create(nodeUser, createRequest(name = "node", scopes = listOf(scope(NotificationChannelScopeType.NODE, node))))
 
-        test("node alerts reach only opted-in channels of networks that host a server on the node") {
-            val networkA = createNetwork()
-            val networkB = createNetwork()
-            val node = createNode()
-            createServer(node, networkA)
+            service.listAttachable(admin, ScopeType.SERVER, server).map { it.id } shouldContainExactlyInAnyOrder listOf(allServers.id, networkChannel.id, serverChannel.id)
+            service.listAttachable(nodeUser, ScopeType.NODE, node).map { it.id } shouldContainExactlyInAnyOrder listOf(allNodes.id, nodeChannel.id)
 
-            val optedInA = channelRepository.create(
-                networkId = networkA,
-                type = NotificationChannelType.GENERIC,
-                name = "A-node",
-                url = "https://example.test/a",
-                secretEncrypted = null,
-                config = NotificationChannelConfig(),
-                includeNodeAlerts = true
-            )
-            channelRepository.create(
-                networkId = networkA,
-                type = NotificationChannelType.GENERIC,
-                name = "A-no-node",
-                url = "https://example.test/a2",
-                secretEncrypted = null,
-                config = NotificationChannelConfig(),
-                includeNodeAlerts = false
-            )
-            channelRepository.create(
-                networkId = networkB,
-                type = NotificationChannelType.GENERIC,
-                name = "B-node",
-                url = "https://example.test/b",
-                secretEncrypted = null,
-                config = NotificationChannelConfig(),
-                includeNodeAlerts = true
-            )
-
-            val notification = AlertNotification(
-                eventId = "e2", thresholdId = "t2", scope = ScopeType.NODE, scopeId = node,
-                scopeLabel = "NODE", targetName = "node", networkId = null, networkName = null,
-                metric = "ram", message = "high", firedAt = "2026-01-01T00:00:00Z", resolvedAt = null, urlPath = "/nodes/1"
-            )
-            router.channelsFor(notification).map { it.id } shouldContainExactlyInAnyOrder listOf(optedInA.id)
+            val viewer = createUser()
+            assignGroup(viewer, "Viewer", "SERVER", server)
+            shouldThrow<ForbiddenException> { service.listAttachable(viewer, ScopeType.SERVER, server) }
         }
     })

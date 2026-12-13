@@ -6,11 +6,13 @@
 
 ```
 system.settings  system.users     system.nodes     system.groups    node.alerts
+node.notifications
 server.create    server.delete    server.start      server.stop
 server.force_stop server.restart  server.configure  server.resources
 server.files     server.mods      server.console    server.export
 server.backup    server.migrate   server.view       server.alerts
 server.cron      server.expires   server.disable    server.dir_override
+server.notifications
 network.create   network.delete   network.configure network.view
 ```
 
@@ -34,6 +36,8 @@ The API accepts only explicit permission nodes; wildcard grants exist only in se
 
 `NODE` exists in the shared `ScopeType` enum for alert-threshold scoping only and is not a valid group-assignment scope.
 
+`server.notifications` and `server.alerts` are scopeable (GLOBAL / NETWORK / SERVER); `node.notifications` and `node.alerts` are global-only. `server.notifications` is seeded into Server Admin; `node.notifications` is reachable only through `*` (Super Admin) and is not implied by `system.nodes`.
+
 ---
 
 ## `groups`
@@ -52,7 +56,7 @@ Pre-seeded at first boot. `is_system = true` — cannot be deleted or renamed.
 | Group        | Permissions                                                                                        |
 |--------------|----------------------------------------------------------------------------------------------------|
 | Super Admin  | All permission nodes (`*`)                                                                         |
-| Server Admin | All except `system.settings`, `system.users`, `system.nodes`, `node.alerts`, `server.resources`, `server.migrate`, `server.dir_override` |
+| Server Admin | All except `system.settings`, `system.users`, `system.nodes`, `node.alerts`, `node.notifications`, `server.resources`, `server.migrate`, `server.dir_override` |
 | Operator     | `server.restart`, `server.console`, `server.view`, `server.backup`                                 |
 | Viewer       | `server.view`                                                                                      |
 

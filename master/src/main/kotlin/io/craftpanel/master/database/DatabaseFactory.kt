@@ -3,6 +3,7 @@ package io.craftpanel.master.database
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import io.craftpanel.master.config.DatabaseConfig
+import io.craftpanel.master.database.migrations.backfillNotificationChannels
 import io.craftpanel.master.database.migrations.migrateAlertPermissions
 import io.craftpanel.master.database.migrations.seedSystemGroups
 import io.craftpanel.master.database.schema.*
@@ -34,6 +35,7 @@ object DatabaseFactory {
         Database.connect(dataSource)
 
         transaction {
+            backfillNotificationChannels()
             SchemaMigrator.migrate(
                 Users,
                 RefreshTokens,
@@ -57,6 +59,8 @@ object DatabaseFactory {
                 AlertEvents,
                 PushSubscriptions,
                 NotificationChannels,
+                NotificationChannelScopes,
+                AlertThresholdChannels,
                 ContainerMetrics,
                 ServerStatusEvents,
                 SystemSettings,

@@ -36,7 +36,6 @@ class ChannelPayloadsTest :
 
         fun channel(type: NotificationChannelType, url: String, secret: String? = null, config: NotificationChannelConfig = NotificationChannelConfig()) = ResolvedChannel(
             id = Uuid.random(),
-            networkId = networkId,
             type = type,
             name = "test",
             url = url,

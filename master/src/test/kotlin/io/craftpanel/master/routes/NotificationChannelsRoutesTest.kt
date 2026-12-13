@@ -8,10 +8,12 @@ import io.craftpanel.master.database.schema.Groups
 import io.craftpanel.master.database.schema.ServerNetworks
 import io.craftpanel.master.database.schema.UserGroupAssignments
 import io.craftpanel.master.database.schema.Users
-import io.craftpanel.master.notifications.NetworkChannelRouter
 import io.craftpanel.master.notifications.NotificationChannelSender
 import io.craftpanel.master.notifications.NotificationChannelService
+import io.craftpanel.master.notifications.ThresholdChannelRouter
+import io.craftpanel.master.service.repo.impl.AlertThresholdChannelRepositoryImpl
 import io.craftpanel.master.service.repo.impl.NetworkRepositoryImpl
+import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
 import io.craftpanel.master.service.repo.impl.NotificationChannelRepositoryImpl
 import io.craftpanel.master.service.repo.impl.ServerRepositoryImpl
 import io.kotest.core.spec.style.FunSpec
@@ -62,11 +64,14 @@ class NotificationChannelsRoutesTest :
                 }
             }
             val sender = NotificationChannelSender(cipher, Json { encodeDefaults = true }, httpClient, retryDelaysMs = emptyList())
+            val channelRepository = NotificationChannelRepositoryImpl()
             val service = NotificationChannelService(
-                channelRepository = NotificationChannelRepositoryImpl(),
+                channelRepository = channelRepository,
                 networkRepository = NetworkRepositoryImpl(),
+                serverRepository = ServerRepositoryImpl(),
+                nodeRepository = NodeRepositoryImpl(),
                 cipher = cipher,
-                router = NetworkChannelRouter(NotificationChannelRepositoryImpl(), ServerRepositoryImpl(), sender)
+                router = ThresholdChannelRouter(AlertThresholdChannelRepositoryImpl(), channelRepository, sender)
             )
             notificationChannelRoutes(service)
         }
@@ -80,14 +85,15 @@ class NotificationChannelsRoutesTest :
             }[Users.id].value
         }
 
-        fun assignGlobalGroup(userId: Uuid, groupName: String) = transaction {
+        fun assignGroup(userId: Uuid, groupName: String, scopeType: String = "GLOBAL", scopeId: Uuid? = null) = transaction {
             val groupId = Groups.selectAll()
                 .where { Groups.name eq groupName }
                 .first()[Groups.id]
             UserGroupAssignments.insert {
                 it[UserGroupAssignments.userId] = userId
                 it[UserGroupAssignments.groupId] = groupId
-                it[UserGroupAssignments.scopeType] = "GLOBAL"
+                it[UserGroupAssignments.scopeType] = scopeType
+                it[UserGroupAssignments.scopeId] = scopeId
             }
         }
 
@@ -95,40 +101,46 @@ class NotificationChannelsRoutesTest :
             ServerNetworks.insert { it[ServerNetworks.name] = name }[ServerNetworks.id].value
         }
 
-        fun createDiscordBody(name: String = "Discord") = """{"type":"DISCORD","name":"$name","secret":"https://discord.com/api/webhooks/42/token-value"}"""
+        fun createDiscordBody(networkId: Uuid, name: String = "Discord") =
+            """{"type":"DISCORD","name":"$name","secret":"https://discord.com/api/webhooks/42/token-value","scopes":[{"type":"NETWORK","id":"$networkId"}]}"""
 
-        test("list requires network.configure") {
+        test("creating a channel requires server.notifications") {
             testApplication {
                 testApp { _ -> configureChannelTest() }
                 val client = jsonClient()
                 val userId = createUser("operator@example.com")
-                assignGlobalGroup(userId, "Operator")
+                assignGroup(userId, "Operator")
                 val networkId = createNetwork("net")
-                val res = client.get("/api/networks/$networkId/notification-channels") {
+                val res = client.post("/api/notification-channels") {
                     header("Authorization", "Bearer ${tokenFor(userId)}")
+                    contentType(ContentType.Application.Json)
+                    setBody(createDiscordBody(networkId))
                 }
                 res.status shouldBe HttpStatusCode.Forbidden
             }
         }
 
-        test("create returns the origin but never the webhook secret") {
+        test("create returns scopes and never the webhook secret") {
             testApplication {
                 testApp { _ -> configureChannelTest() }
                 val client = jsonClient()
                 val userId = createUser("admin@example.com")
-                assignGlobalGroup(userId, "Server Admin")
+                assignGroup(userId, "Server Admin")
                 val networkId = createNetwork("net")
-                val res = client.post("/api/networks/$networkId/notification-channels") {
+                val res = client.post("/api/notification-channels") {
                     header("Authorization", "Bearer ${tokenFor(userId)}")
                     contentType(ContentType.Application.Json)
-                    setBody(createDiscordBody())
+                    setBody(createDiscordBody(networkId))
                 }
                 res.status shouldBe HttpStatusCode.Created
-                val raw = res.bodyAsText()
-                raw shouldNotContain "token-value"
+                res.bodyAsText() shouldNotContain "token-value"
                 val body = res.body<JsonObject>()
                 body["url"]!!.jsonPrimitive.content shouldBe "https://discord.com"
                 body["has_secret"]!!.jsonPrimitive.boolean shouldBe true
+                val scopes = body["scopes"] as JsonArray
+                scopes.size shouldBe 1
+                scopes[0].jsonObject["type"]!!.jsonPrimitive.content shouldBe "NETWORK"
+                scopes[0].jsonObject["id"]!!.jsonPrimitive.content shouldBe networkId.toString()
             }
         }
 
@@ -137,23 +149,23 @@ class NotificationChannelsRoutesTest :
                 testApp { _ -> configureChannelTest() }
                 val client = jsonClient()
                 val userId = createUser("admin@example.com")
-                assignGlobalGroup(userId, "Server Admin")
+                assignGroup(userId, "Server Admin")
                 val networkId = createNetwork("net")
                 val token = tokenFor(userId)
-                val created = client.post("/api/networks/$networkId/notification-channels") {
+                val created = client.post("/api/notification-channels") {
                     header("Authorization", "Bearer $token")
                     contentType(ContentType.Application.Json)
-                    setBody(createDiscordBody())
+                    setBody(createDiscordBody(networkId))
                 }.body<JsonObject>()
                 val channelId = created["id"]!!.jsonPrimitive.content
 
-                val testRes = client.post("/api/networks/$networkId/notification-channels/$channelId/test") {
+                val testRes = client.post("/api/notification-channels/$channelId/test") {
                     header("Authorization", "Bearer $token")
                 }
                 testRes.status shouldBe HttpStatusCode.OK
                 testRes.body<JsonObject>()["success"]!!.jsonPrimitive.boolean shouldBe true
 
-                val list = client.get("/api/networks/$networkId/notification-channels") {
+                val list = client.get("/api/notification-channels") {
                     header("Authorization", "Bearer $token")
                 }
                 list.status shouldBe HttpStatusCode.OK
@@ -162,52 +174,76 @@ class NotificationChannelsRoutesTest :
             }
         }
 
-        test("a channel cannot be deleted through a different network") {
+        test("a network-scoped admin cannot manage another network's channel") {
             testApplication {
                 testApp { _ -> configureChannelTest() }
                 val client = jsonClient()
-                val userId = createUser("admin@example.com")
-                assignGlobalGroup(userId, "Server Admin")
+                val adminA = createUser("admin-a@example.com")
                 val networkA = createNetwork("net-a")
+                assignGroup(adminA, "Server Admin", "NETWORK", networkA)
+                val adminB = createUser("admin-b@example.com")
                 val networkB = createNetwork("net-b")
-                val token = tokenFor(userId)
-                val created = client.post("/api/networks/$networkA/notification-channels") {
-                    header("Authorization", "Bearer $token")
+                assignGroup(adminB, "Server Admin", "NETWORK", networkB)
+                val tokenA = tokenFor(adminA)
+                val created = client.post("/api/notification-channels") {
+                    header("Authorization", "Bearer $tokenA")
                     contentType(ContentType.Application.Json)
-                    setBody(createDiscordBody())
+                    setBody(createDiscordBody(networkA))
                 }.body<JsonObject>()
                 val channelId = created["id"]!!.jsonPrimitive.content
 
-                val res = client.delete("/api/networks/$networkB/notification-channels/$channelId") {
-                    header("Authorization", "Bearer $token")
-                }
-                res.status shouldBe HttpStatusCode.NotFound
+                client.patch("/api/notification-channels/$channelId") {
+                    header("Authorization", "Bearer ${tokenFor(adminB)}")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"name":"stolen"}""")
+                }.status shouldBe HttpStatusCode.Forbidden
             }
         }
 
-        test("delete removes the channel") {
+        test("delete removes the channel and its scopes") {
             testApplication {
                 testApp { _ -> configureChannelTest() }
                 val client = jsonClient()
                 val userId = createUser("admin@example.com")
-                assignGlobalGroup(userId, "Server Admin")
+                assignGroup(userId, "Server Admin")
                 val networkId = createNetwork("net")
                 val token = tokenFor(userId)
-                val created = client.post("/api/networks/$networkId/notification-channels") {
+                val created = client.post("/api/notification-channels") {
                     header("Authorization", "Bearer $token")
                     contentType(ContentType.Application.Json)
-                    setBody(createDiscordBody())
+                    setBody(createDiscordBody(networkId))
                 }.body<JsonObject>()
                 val channelId = created["id"]!!.jsonPrimitive.content
 
-                client.delete("/api/networks/$networkId/notification-channels/$channelId") {
+                client.delete("/api/notification-channels/$channelId") {
                     header("Authorization", "Bearer $token")
                 }.status shouldBe HttpStatusCode.NoContent
 
                 (
-                    client.get("/api/networks/$networkId/notification-channels") { header("Authorization", "Bearer $token") }
-                        .body<JsonObject>()["channels"] as JsonArray
-                    ).size shouldBe 0
+                    (
+                        client.get("/api/notification-channels") { header("Authorization", "Bearer $token") }
+                            .body<JsonObject>()["channels"] as JsonArray
+                        ).size
+                    ) shouldBe 0
+            }
+        }
+
+        test("scopes endpoint returns only authorized scopes") {
+            testApplication {
+                testApp { _ -> configureChannelTest() }
+                val client = jsonClient()
+                val userId = createUser("network-admin@example.com")
+                val network = createNetwork("net")
+                assignGroup(userId, "Server Admin", "NETWORK", network)
+
+                val res = client.get("/api/notification-channels/scopes") {
+                    header("Authorization", "Bearer ${tokenFor(userId)}")
+                }
+                res.status shouldBe HttpStatusCode.OK
+                val body = res.body<JsonObject>()
+                body["all_servers"]!!.jsonPrimitive.boolean shouldBe false
+                (body["networks"] as JsonArray).size shouldBe 1
+                body["all_nodes"]!!.jsonPrimitive.boolean shouldBe false
             }
         }
     })

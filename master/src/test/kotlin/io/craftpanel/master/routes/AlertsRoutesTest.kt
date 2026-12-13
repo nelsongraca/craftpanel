@@ -6,7 +6,9 @@ import io.craftpanel.master.config.JwtConfig
 import io.craftpanel.master.database.schema.*
 import io.craftpanel.master.service.AlertService
 import io.craftpanel.master.service.repo.impl.AlertRepositoryImpl
+import io.craftpanel.master.service.repo.impl.AlertThresholdChannelRepositoryImpl
 import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
+import io.craftpanel.master.service.repo.impl.NotificationChannelRepositoryImpl
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
@@ -43,7 +45,15 @@ class AlertsRoutesTest :
 
         fun Route.configureAlertsTest() {
             val repos = TestRepositories()
-            alertsRoutes(AlertService(AlertRepositoryImpl(), NodeRepositoryImpl(), repos.serverRepository))
+            alertsRoutes(
+                AlertService(
+                    AlertRepositoryImpl(),
+                    NodeRepositoryImpl(),
+                    repos.serverRepository,
+                    NotificationChannelRepositoryImpl(),
+                    AlertThresholdChannelRepositoryImpl()
+                )
+            )
         }
 
         fun createUser(email: String = "admin@example.com"): Uuid = transaction {
@@ -135,6 +145,20 @@ class AlertsRoutesTest :
                 it[AlertEvents.thresholdId] = EntityID(thresholdId, AlertThresholds)
                 it[AlertEvents.message] = message
             }
+        }
+
+        fun createChannel(name: String, scopeType: String, scopeId: Uuid): Uuid = transaction {
+            val id = NotificationChannels.insert {
+                it[NotificationChannels.type] = "GENERIC"
+                it[NotificationChannels.name] = name
+                it[NotificationChannels.url] = "https://example.test/hook"
+            }[NotificationChannels.id].value
+            NotificationChannelScopes.insert {
+                it[NotificationChannelScopes.channelId] = EntityID(id, NotificationChannels)
+                it[NotificationChannelScopes.scopeType] = scopeType
+                it[NotificationChannelScopes.scopeId] = scopeId
+            }
+            id
         }
 
         fun JsonObject.thresholdIds(): List<String> = (this["thresholds"] as JsonArray).map {
@@ -553,6 +577,52 @@ class AlertsRoutesTest :
                 val scopes = client.get("/api/alerts/scopes") { header("Authorization", "Bearer $token") }
                 scopes.body<JsonObject>().nodeNames() shouldContainExactlyInAnyOrder listOf("node-alpha")
                 scopes.body<JsonObject>().serverNames() shouldBe emptyList()
+            }
+        }
+
+        test("thresholds attach direct notification channels") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val userId = createUser("channels@example.com")
+                assignGlobalGroup(userId, "Server Admin")
+                val node = createNode()
+                val network = createNetwork("net")
+                val serverA = createServer(node, network, "alpha")
+                val serverB = createServer(node, network, "beta")
+                val channelA = createChannel("ops", "SERVER", serverA)
+                val channelB = createChannel("other", "SERVER", serverB)
+                val token = tokenFor(userId)
+
+                val created = client.post("/api/alerts/thresholds") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        """{"scope_type":"SERVER","scope_id":"$serverA","metric":"cpu_percent","threshold_value":80.0,"channel_ids":["$channelA"]}"""
+                    )
+                }
+                created.status shouldBe HttpStatusCode.Created
+                val body = created.body<JsonObject>()
+                (body["channels"] as JsonArray).single().jsonObject["name"]!!.jsonPrimitive.content shouldBe "ops"
+                val thresholdId = body["id"]!!.jsonPrimitive.content
+
+                val list = client.get("/api/alerts/thresholds") { header("Authorization", "Bearer $token") }
+                val listed = (list.body<JsonObject>()["thresholds"] as JsonArray).first().jsonObject
+                (listed["channels"] as JsonArray).single().jsonObject["id"]!!.jsonPrimitive.content shouldBe channelA.toString()
+
+                client.patch("/api/alerts/thresholds/$thresholdId/channels") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"channel_ids":["$channelB"]}""")
+                }.status shouldBe HttpStatusCode.UnprocessableEntity
+
+                val cleared = client.patch("/api/alerts/thresholds/$thresholdId/channels") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"channel_ids":[]}""")
+                }
+                cleared.status shouldBe HttpStatusCode.OK
+                (cleared.body<JsonObject>()["channels"] as JsonArray).size shouldBe 0
             }
         }
 

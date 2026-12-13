@@ -52,6 +52,26 @@ fun Route.alertsRoutes(alertService: AlertService) {
                 call.respond(HttpStatusCode.Created, alertService.createThreshold(call.authUserId(), req))
             }
 
+            patch("/thresholds/{id}/channels", {
+                operationId = "updateAlertThresholdChannels"
+                summary = "Replace the notification channels attached to an alert threshold"
+                request {
+                    pathParameter<String>("id")
+                    body<UpdateAlertThresholdChannelsRequest>()
+                }
+                response {
+                    code(HttpStatusCode.OK) { body<AlertThresholdResponse>() }
+                    code(HttpStatusCode.NotFound) { body<ErrorResponse>() }
+                    code(HttpStatusCode.UnprocessableEntity) { body<ErrorResponse>() }
+                    code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
+                }
+            }) {
+                val id = call.parameters["id"]
+                    ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+                    ?: return@patch call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid threshold ID"))
+                call.respond(alertService.updateThresholdChannels(call.authUserId(), id, call.receive<UpdateAlertThresholdChannelsRequest>()))
+            }
+
             delete("/thresholds/{id}", {
                 operationId = "deleteAlertThreshold"
                 summary = "Delete an alert threshold"

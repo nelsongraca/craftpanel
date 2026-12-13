@@ -2,11 +2,16 @@ package io.craftpanel.master.service
 
 import io.craftpanel.master.auth.AlertAccessResolver
 import io.craftpanel.master.auth.ScopeType
+import io.craftpanel.master.notifications.NotificationChannelScopeType
+import io.craftpanel.master.notifications.NotificationChannelType
 import io.craftpanel.master.service.repo.*
 import io.craftpanel.master.service.repo.impl.*
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.uuid.Uuid
+
+@Serializable
+data class AlertThresholdChannelResponse(val id: String, val name: String, val type: NotificationChannelType)
 
 @Serializable
 data class AlertThresholdResponse(
@@ -18,7 +23,8 @@ data class AlertThresholdResponse(
     val metric: String,
     @SerialName("threshold_value") val thresholdValue: Double? = null,
     @SerialName("threshold_state") val thresholdState: String? = null,
-    @SerialName("created_at") val createdAt: String
+    @SerialName("created_at") val createdAt: String,
+    val channels: List<AlertThresholdChannelResponse>
 )
 
 @Serializable
@@ -36,8 +42,12 @@ data class CreateAlertThresholdRequest(
     @SerialName("scope_id") val scopeId: String,
     val metric: String,
     @SerialName("threshold_value") val thresholdValue: Double? = null,
-    @SerialName("threshold_state") val thresholdState: String? = null
+    @SerialName("threshold_state") val thresholdState: String? = null,
+    @SerialName("channel_ids") val channelIds: List<String> = emptyList()
 )
+
+@Serializable
+data class UpdateAlertThresholdChannelsRequest(@SerialName("channel_ids") val channelIds: List<String>)
 
 @Serializable
 data class AlertScopeNode(val id: String, @SerialName("display_name") val displayName: String)
@@ -49,7 +59,13 @@ data class AlertScopeServer(val id: String, @SerialName("display_name") val disp
 @Serializable
 data class AlertScopeTargetsResponse(val nodes: List<AlertScopeNode>, val servers: List<AlertScopeServer>)
 
-class AlertService(private val alertRepository: AlertRepository, private val nodeRepository: NodeRepository, private val serverRepository: ServerRepository) {
+class AlertService(
+    private val alertRepository: AlertRepository,
+    private val nodeRepository: NodeRepository,
+    private val serverRepository: ServerRepository,
+    private val channelRepository: NotificationChannelRepository,
+    private val thresholdChannelRepository: AlertThresholdChannelRepository
+) {
 
     fun listThresholds(userId: Uuid, scopeType: String?, scopeId: Uuid?): List<AlertThresholdResponse> {
         val access = access(userId)
@@ -57,10 +73,12 @@ class AlertService(private val alertRepository: AlertRepository, private val nod
             .filter { access.canRead(it.scopeType, it.scopeId) }
         val nodeNames = namesForNodes(rows)
         val serverNames = namesForServers(rows)
+        val channels = channelsByThreshold(rows.map { it.id })
         return rows.map { row ->
             row.toResponse(
                 scopeName = scopeName(row.scopeType, row.scopeId, nodeNames, serverNames),
-                canManage = access.canRead(row.scopeType, row.scopeId)
+                canManage = access.canRead(row.scopeType, row.scopeId),
+                channels = channels[row.id].orEmpty()
             )
         }
     }
@@ -87,6 +105,9 @@ class AlertService(private val alertRepository: AlertRepository, private val nod
         }
         if (!scopeExists) throw UnprocessableException("scope_id does not reference an existing ${req.scopeType.name.lowercase()}")
 
+        val channelIds = parseChannelIds(req.channelIds)
+        validateChannels(req.scopeType, scopeKotlinId, channelIds)
+
         val row = alertRepository.createThreshold(
             scopeType = req.scopeType.name,
             scopeId = scopeKotlinId,
@@ -94,9 +115,26 @@ class AlertService(private val alertRepository: AlertRepository, private val nod
             thresholdValue = req.thresholdValue,
             thresholdState = req.thresholdState
         )
+        thresholdChannelRepository.replaceForThreshold(row.id, channelIds)
         return row.toResponse(
             scopeName = scopeName(row.scopeType, row.scopeId, namesForNodes(listOf(row)), namesForServers(listOf(row))),
-            canManage = true
+            canManage = true,
+            channels = channelsByThreshold(listOf(row.id))[row.id].orEmpty()
+        )
+    }
+
+    fun updateThresholdChannels(userId: Uuid, id: Uuid, req: UpdateAlertThresholdChannelsRequest): AlertThresholdResponse {
+        val row = alertRepository.findThresholdById(id) ?: throw NotFoundException("Threshold not found")
+        val access = access(userId)
+        if (!access.canRead(row.scopeType, row.scopeId)) throw ForbiddenException("Insufficient alert permissions for this threshold")
+        val scopeType = ScopeType.valueOf(row.scopeType)
+        val channelIds = parseChannelIds(req.channelIds)
+        validateChannels(scopeType, row.scopeId, channelIds)
+        thresholdChannelRepository.replaceForThreshold(id, channelIds)
+        return row.toResponse(
+            scopeName = scopeName(row.scopeType, row.scopeId, namesForNodes(listOf(row)), namesForServers(listOf(row))),
+            canManage = true,
+            channels = channelsByThreshold(listOf(id))[id].orEmpty()
         )
     }
 
@@ -141,6 +179,47 @@ class AlertService(private val alertRepository: AlertRepository, private val nod
         )
     }
 
+    private fun parseChannelIds(raw: List<String>): List<Uuid> = raw.map {
+        runCatching { Uuid.parse(it) }.getOrNull() ?: throw UnprocessableException("Invalid channel id")
+    }.distinct()
+
+    private fun validateChannels(scopeType: ScopeType, scopeId: Uuid, channelIds: List<Uuid>) {
+        if (channelIds.isEmpty()) return
+        val channels = channelRepository.findByIds(channelIds)
+        if (channels.size != channelIds.size) throw UnprocessableException("One or more notification channels do not exist")
+        val networkId = if (scopeType == ScopeType.SERVER) serverRepository.findById(scopeId)?.networkId else null
+        for (channel in channels) {
+            if (!channel.enabled) throw UnprocessableException("Channel '${channel.name}' is disabled")
+            val matches = when (scopeType) {
+                ScopeType.SERVER -> channel.scopes.any {
+                    it.type == NotificationChannelScopeType.ALL_SERVERS ||
+                        (it.type == NotificationChannelScopeType.NETWORK && it.id != null && it.id == networkId) ||
+                        (it.type == NotificationChannelScopeType.SERVER && it.id == scopeId)
+                }
+
+                ScopeType.NODE -> channel.scopes.any {
+                    it.type == NotificationChannelScopeType.ALL_NODES ||
+                        (it.type == NotificationChannelScopeType.NODE && it.id == scopeId)
+                }
+
+                else -> false
+            }
+            if (!matches) throw UnprocessableException("Channel '${channel.name}' cannot be attached to this scope")
+        }
+    }
+
+    private fun channelsByThreshold(thresholdIds: List<Uuid>): Map<Uuid, List<AlertThresholdChannelResponse>> {
+        if (thresholdIds.isEmpty()) return emptyMap()
+        val links = thresholdChannelRepository.listChannelIdsByThresholds(thresholdIds)
+        val channelIds = links.values.flatten().distinct()
+        if (channelIds.isEmpty()) return emptyMap()
+        val channels = channelRepository.findByIds(channelIds).associateBy { it.id }
+        return links.mapValues { (_, ids) ->
+            ids.mapNotNull { channels[it] }
+                .map { AlertThresholdChannelResponse(it.id.toString(), it.name, it.type) }
+        }
+    }
+
     private fun access(userId: Uuid): AlertAccessResolver.AlertAccess {
         val access = AlertAccessResolver.resolve(userId)
         if (!access.any()) throw ForbiddenException("Insufficient alert permissions")
@@ -172,7 +251,7 @@ class AlertService(private val alertRepository: AlertRepository, private val nod
     }
 }
 
-private fun AlertThresholdRow.toResponse(scopeName: String?, canManage: Boolean) = AlertThresholdResponse(
+private fun AlertThresholdRow.toResponse(scopeName: String?, canManage: Boolean, channels: List<AlertThresholdChannelResponse>) = AlertThresholdResponse(
     id = id.toString(),
     scopeType = ScopeType.valueOf(scopeType),
     scopeId = scopeId.toString(),
@@ -181,7 +260,8 @@ private fun AlertThresholdRow.toResponse(scopeName: String?, canManage: Boolean)
     metric = metric,
     thresholdValue = thresholdValue,
     thresholdState = thresholdState,
-    createdAt = createdAt
+    createdAt = createdAt,
+    channels = channels
 )
 
 private fun AlertEventRow.toResponse() = AlertEventResponse(

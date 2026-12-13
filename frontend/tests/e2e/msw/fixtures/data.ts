@@ -374,6 +374,7 @@ export const fakeAlertThresholds: AlertThresholdResponse[] = [
         threshold_value: 90,
         threshold_state: null,
         created_at: "2025-01-01T00:00:00Z",
+        channels: [],
     },
 ];
 

@@ -21,14 +21,13 @@ class NotificationChannelSenderTest :
 
         fun channel(type: NotificationChannelType = NotificationChannelType.GENERIC, secret: String? = null, config: NotificationChannelConfig = NotificationChannelConfig()) = NotificationChannelRow(
             id = Uuid.random(),
-            networkId = Uuid.random(),
             type = type,
             name = "test",
             url = "https://example.test/hook",
             secretEncrypted = secret?.let { EncryptedSettingValue.encrypt(cipher, it) },
             config = config,
             enabled = true,
-            includeNodeAlerts = false,
+            scopes = listOf(NotificationChannelScope(NotificationChannelScopeType.ALL_SERVERS, null)),
             lastError = null,
             lastSuccessAt = null
         )

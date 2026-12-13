@@ -1,15 +1,20 @@
 "use client";
 
 import {useEffect, useState} from "react";
-import {AlertTriangle, CheckCircle, Plus, Trash2, X} from "lucide-react";
+import {AlertTriangle, Bell, CheckCircle, Plus, Trash2, X} from "lucide-react";
 import {
     createAlertThreshold,
     deleteAlertThreshold,
     listAlertEvents,
     listAlertScopes,
     listAlertThresholds,
+    listAttachableNotificationChannels,
 } from "@/lib/generated/sdk.gen";
-import type {AlertScopeTargetsResponse, CreateAlertThresholdRequest as CreateRequest} from "@/lib/generated/types.gen";
+import type {
+    AlertScopeTargetsResponse,
+    CreateAlertThresholdRequest as CreateRequest,
+    NotificationChannelAttachableResponse,
+} from "@/lib/generated/types.gen";
 import type {AlertEvent, AlertThreshold} from "@/lib/types";
 import {useResourceList} from "@/lib/hooks/useResourceList";
 import {useWs} from "@/lib/ws-context";
@@ -18,6 +23,8 @@ import {Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter} from "@/
 import {SelectField, BTN_PRIMARY} from "@/components/ui/form-elements";
 import {SmartList, type SmartListColumn} from "@/components/ui/smart-list";
 import PageHeader from "@/app/components/PageHeader";
+import {NotificationChannelsSection} from "@/components/notifications/NotificationChannelsSection";
+import {ThresholdChannelsDialog} from "@/components/notifications/ThresholdChannelsDialog";
 
 async function loadThresholds() {
     const {data} = await listAlertThresholds();
@@ -64,6 +71,25 @@ const THRESHOLD_COLUMNS: SmartListColumn<AlertThreshold>[] = [
         ),
     },
     {key: "metric", header: "Metric", render: (t) => <span className="text-text-primary">{t.metric}</span>},
+    {
+        key: "channels",
+        header: "Channels",
+        render: (t) =>
+            t.channels.length === 0 ? (
+                <span className="text-text-muted">—</span>
+            ) : (
+                <div className="flex max-w-[220px] flex-wrap gap-1">
+                    {t.channels.map((channel) => (
+                        <span
+                            key={channel.id}
+                            className="rounded border border-border bg-surface-high px-1.5 py-0.5 text-xs text-text-dim"
+                        >
+                            {channel.name}
+                        </span>
+                    ))}
+                </div>
+            ),
+    },
     {
         key: "trigger",
         header: "Trigger",
@@ -148,9 +174,24 @@ function CreateThresholdModal({
     const [thresholdState, setThresholdState] = useState("UNHEALTHY");
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [channels, setChannels] = useState<NotificationChannelAttachableResponse[]>([]);
+    const [channelIds, setChannelIds] = useState<string[]>([]);
 
     // `server_health` only exists per server; hide it when the caller has no server scope.
     const metrics = scopes.servers.length > 0 ? METRICS : METRICS.filter((m) => m !== SERVER_HEALTH_METRIC);
+
+    useEffect(() => {
+        setChannels([]);
+        setChannelIds([]);
+        if (!scopeId.trim()) return;
+        let cancelled = false;
+        void listAttachableNotificationChannels({query: {scope_type: scopeType, scope_id: scopeId}}).then(({data}) => {
+            if (!cancelled) setChannels(data?.channels ?? []);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [scopeType, scopeId]);
 
     function handleScopeTypeChange(t: "NODE" | "SERVER") {
         setScopeType(t);
@@ -189,6 +230,7 @@ function CreateThresholdModal({
             ...(valueType === "numeric"
                 ? {threshold_value: parseFloat(thresholdValue)}
                 : {threshold_state: thresholdState}),
+            channel_ids: channelIds,
         };
         const {error, data} = await createAlertThreshold({body});
         setSaving(false);
@@ -245,6 +287,41 @@ function CreateThresholdModal({
                             ))}
                         </SelectField>
                     </div>
+
+                    {scopeId.trim() && (
+                        <div className="space-y-1">
+                            <label className="font-heading text-xs font-bold tracking-wider text-text-muted uppercase">
+                                Notify Channels
+                            </label>
+                            {channels.length === 0 ? (
+                                <p className="text-xs text-text-muted">
+                                    No notification channels can be attached to this scope.
+                                </p>
+                            ) : (
+                                <div className="max-h-32 space-y-1 overflow-y-auto rounded border border-border bg-bg p-2">
+                                    {channels.map((channel) => (
+                                        <label key={channel.id} className="flex items-center gap-2 text-xs text-text-primary">
+                                            <input
+                                                type="checkbox"
+                                                checked={channelIds.includes(channel.id)}
+                                                onChange={() =>
+                                                    setChannelIds((current) =>
+                                                        current.includes(channel.id)
+                                                            ? current.filter((value) => value !== channel.id)
+                                                            : [...current, channel.id],
+                                                    )
+                                                }
+                                            />
+                                            <span className="font-heading text-xs font-bold tracking-wider text-text-dim uppercase">
+                                                {channel.type}
+                                            </span>
+                                            {channel.name}
+                                        </label>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     <div className="space-y-1">
                         <label className="font-heading text-xs font-bold tracking-wider text-text-muted uppercase">
@@ -372,6 +449,7 @@ export default function AlertsPage() {
     const [pageError, setPageError] = useState("");
     const [activeOnly, setActiveOnly] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
+    const [managingChannels, setManagingChannels] = useState<AlertThreshold | null>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -478,21 +556,33 @@ export default function AlertsPage() {
                     }
                     actions={(t) =>
                         t.can_manage ? (
-                            <button
-                                onClick={() => void confirmDelete(t.id)}
-                                disabled={deleteId === t.id}
-                                className="text-text-muted transition-colors hover:text-error disabled:opacity-40"
-                                title="Delete threshold"
-                            >
-                                {deleteId === t.id ? (
-                                    <span className="inline-block h-3 w-3 animate-spin rounded-full border border-current border-t-transparent" />
-                                ) : (
-                                    <Trash2 size={13} strokeWidth={2} />
-                                )}
-                            </button>
+                            <>
+                                <button
+                                    onClick={() => setManagingChannels(t)}
+                                    className="text-text-muted transition-colors hover:text-accent"
+                                    title="Edit channels"
+                                >
+                                    <Bell size={13} strokeWidth={2} />
+                                </button>
+                                <button
+                                    onClick={() => void confirmDelete(t.id)}
+                                    disabled={deleteId === t.id}
+                                    className="text-text-muted transition-colors hover:text-error disabled:opacity-40"
+                                    title="Delete threshold"
+                                >
+                                    {deleteId === t.id ? (
+                                        <span className="inline-block h-3 w-3 animate-spin rounded-full border border-current border-t-transparent" />
+                                    ) : (
+                                        <Trash2 size={13} strokeWidth={2} />
+                                    )}
+                                </button>
+                            </>
                         ) : null
                     }
                 />
+
+                {/* ── Notification channels ── */}
+                <NotificationChannelsSection />
 
                 {/* ── Events ── */}
                 <SmartList
@@ -526,6 +616,16 @@ export default function AlertsPage() {
                     scopes={scopes}
                     onClose={() => setShowCreate(false)}
                     onCreate={(t) => setThresholds((prev) => [t, ...prev])}
+                />
+            )}
+
+            {managingChannels && (
+                <ThresholdChannelsDialog
+                    threshold={managingChannels}
+                    onSaved={(updated) =>
+                        setThresholds((prev) => prev.map((t) => (t.id === updated.id ? updated : t)))
+                    }
+                    onClose={() => setManagingChannels(null)}
                 />
             )}
         </div>

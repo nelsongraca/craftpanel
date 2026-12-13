@@ -58,7 +58,7 @@ object PermissionResolver {
      * Only networks the user can actually view (has [Permission.NETWORK_VIEW] for) are included,
      * mirroring the visibility logic so the frontend can render per-network action buttons.
      */
-    fun networkPermissions(userId: Uuid): Map<Uuid, Set<String>> = transaction {
+    fun networkPermissions(userId: Uuid, required: Permission = Permission.NETWORK_VIEW): Map<Uuid, Set<String>> = transaction {
         val index = cachedIndex(userId) ?: return@transaction emptyMap()
 
         val networks = ServerNetworks.selectAll()
@@ -67,7 +67,7 @@ object PermissionResolver {
         buildMap {
             for (networkId in networks) {
                 val granted = index.permissionsFor(networkId = networkId)
-                if (granted.any { matches(it, Permission.NETWORK_VIEW.node) }) put(networkId, granted)
+                if (granted.any { matches(it, required.node) }) put(networkId, granted)
             }
         }
     }
