@@ -221,7 +221,7 @@ class AlertsRoutesTest :
                 val res = client.post("/api/alerts/thresholds") {
                     header("Authorization", "Bearer $token")
                     contentType(ContentType.Application.Json)
-                    setBody("""{"scope_type":"NODE","scope_id":"$nodeId","metric":"cpu_percent","threshold_value":80.0}""")
+                    setBody("""{"scope_type":"NODE","scope_id":"$nodeId","metric":"cpu_percent","threshold_value":80.0,"channel_ids":null}""")
                 }
                 res.status shouldBe HttpStatusCode.Created
                 val body = res.body<JsonObject>()

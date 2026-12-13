@@ -43,11 +43,11 @@ data class CreateAlertThresholdRequest(
     val metric: String,
     @SerialName("threshold_value") val thresholdValue: Double? = null,
     @SerialName("threshold_state") val thresholdState: String? = null,
-    @SerialName("channel_ids") val channelIds: List<String> = emptyList()
+    @SerialName("channel_ids") val channelIds: List<String>? = null
 )
 
 @Serializable
-data class UpdateAlertThresholdChannelsRequest(@SerialName("channel_ids") val channelIds: List<String>)
+data class UpdateAlertThresholdChannelsRequest(@SerialName("channel_ids") val channelIds: List<String>? = null)
 
 @Serializable
 data class AlertScopeNode(val id: String, @SerialName("display_name") val displayName: String)
@@ -105,7 +105,7 @@ class AlertService(
         }
         if (!scopeExists) throw UnprocessableException("scope_id does not reference an existing ${req.scopeType.name.lowercase()}")
 
-        val channelIds = parseChannelIds(req.channelIds)
+        val channelIds = parseChannelIds(req.channelIds.orEmpty())
         validateChannels(req.scopeType, scopeKotlinId, channelIds)
 
         val row = alertRepository.createThreshold(
@@ -128,7 +128,7 @@ class AlertService(
         val access = access(userId)
         if (!access.canRead(row.scopeType, row.scopeId)) throw ForbiddenException("Insufficient alert permissions for this threshold")
         val scopeType = ScopeType.valueOf(row.scopeType)
-        val channelIds = parseChannelIds(req.channelIds)
+        val channelIds = parseChannelIds(req.channelIds.orEmpty())
         validateChannels(scopeType, row.scopeId, channelIds)
         thresholdChannelRepository.replaceForThreshold(id, channelIds)
         return row.toResponse(
