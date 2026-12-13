@@ -35,6 +35,18 @@ object DatabaseFactory {
 
         Database.connect(dataSource)
 
+        migrateSchema()
+    }
+
+    /**
+     * Runs the schema migration and data backfills on the current database.
+     *
+     * Split out of [init] so the upgrade path can be exercised directly by tests. The order matters:
+     * a legacy `notification_channels` table must stay untouched until [backfillNotificationChannels]
+     * has read its old columns, then a second pass drops them. Every other table is migrated exactly
+     * once — calling [SchemaMigrator] twice for the same table re-emits its indexes and fails.
+     */
+    fun migrateSchema() {
         transaction {
             val legacyChannels = hasLegacyNotificationChannelColumns()
             val tables = buildList {

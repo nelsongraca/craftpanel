@@ -60,6 +60,7 @@ dependencies {
     implementation(libs.docker.java.transport.httpclient5)
     implementation(libs.logback.classic)
     implementation(libs.bundles.koin.ktor)
+    testImplementation(libs.testcontainers.core)
     testImplementation(libs.kotest.runner.junit5)
     testImplementation(libs.kotest.assertions.core)
     testImplementation(libs.kotest.framework.engine)
