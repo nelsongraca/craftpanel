@@ -6,86 +6,101 @@ import {InfoRow} from "@/components/edit/info-row";
 import {EditFieldRow, EditInput, EditSection} from "@/components/edit/edit-fields";
 import {updateServerExposure} from "@/lib/generated/sdk.gen";
 import type {Server} from "@/lib/types";
+import {useConfigSection} from "@/lib/hooks/useConfigSection";
 
 interface EditExposureProps {
     server: Server;
     onSaved: () => void;
 }
 
+type ExposureDraft = {
+    exposedExternally: boolean;
+    publicSubdomain: string;
+    customHostnames: string[];
+    hostnameDraft: string;
+};
+
 // Custom hostnames are stored comma-separated (mc-router's label format); split for display.
 function parseHostnames(raw: string | null | undefined): string[] {
     if (!raw) return [];
-    return Array.from(new Set(raw.split(",").map((h) => h.trim()).filter(Boolean)));
+    return Array.from(
+        new Set(
+            raw
+                .split(",")
+                .map((h) => h.trim())
+                .filter(Boolean),
+        ),
+    );
+}
+
+function draftFromServer(server: Server): ExposureDraft {
+    return {
+        exposedExternally: server.exposed_externally,
+        publicSubdomain: server.public_subdomain ?? "",
+        customHostnames: parseHostnames(server.custom_hostname),
+        hostnameDraft: "",
+    };
 }
 
 export function EditExposure({server, onSaved}: EditExposureProps) {
     const [editing, setEditing] = useState(false);
-    const [exposedExternally, setExposedExternally] = useState(false);
-    const [publicSubdomain, setPublicSubdomain] = useState("");
-    const [customHostnames, setCustomHostnames] = useState<string[]>([]);
-    const [hostnameDraft, setHostnameDraft] = useState("");
-    const [saving, setSaving] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const {draft, setDraft, saving, error, reset, save} = useConfigSection<ExposureDraft>({
+        initial: draftFromServer(server),
+        persist: async (d) => {
+            // Fold an uncommitted draft in so typing then saving does not drop the last hostname.
+            const pending = d.hostnameDraft.trim();
+            const hostnames = pending ? Array.from(new Set([...d.customHostnames, pending])) : d.customHostnames;
+            const {error: expErr} = await updateServerExposure({
+                path: {id: server.id},
+                body: {
+                    exposed_externally: d.exposedExternally,
+                    // Disabling exposure unsets the hostnames; don't resend stale state values.
+                    public_subdomain: d.exposedExternally ? d.publicSubdomain || null : null,
+                    custom_hostname: d.exposedExternally && hostnames.length > 0 ? hostnames.join(",") : null,
+                },
+            });
+            return {error: expErr ?? undefined};
+        },
+        failureMessage: "Failed to save",
+    });
 
     const savedHostnames = parseHostnames(server.custom_hostname);
 
     function open() {
-        setExposedExternally(server.exposed_externally);
-        setPublicSubdomain(server.public_subdomain ?? "");
-        setCustomHostnames(parseHostnames(server.custom_hostname));
-        setHostnameDraft("");
-        setError(null);
+        reset(draftFromServer(server));
         setEditing(true);
     }
 
+    async function handleSave() {
+        const res = await save();
+        if (!res.error) {
+            onSaved();
+            setEditing(false);
+        }
+    }
+
     function addDraft() {
-        const value = hostnameDraft.trim();
+        const value = draft.hostnameDraft.trim();
         if (!value) return;
-        setCustomHostnames((prev) => prev.includes(value) ? prev : [...prev, value]);
-        setHostnameDraft("");
+        setDraft((prev) => ({
+            ...prev,
+            customHostnames: prev.customHostnames.includes(value)
+                ? prev.customHostnames
+                : [...prev.customHostnames, value],
+            hostnameDraft: "",
+        }));
     }
 
     function removeHostname(hostname: string) {
-        setCustomHostnames((prev) => prev.filter((h) => h !== hostname));
+        setDraft((prev) => ({...prev, customHostnames: prev.customHostnames.filter((h) => h !== hostname)}));
     }
 
     function onDraftKeyDown(e: KeyboardEvent<HTMLInputElement>) {
         if (e.key === "Enter" || e.key === ",") {
             e.preventDefault();
             addDraft();
-        } else if (e.key === "Backspace" && hostnameDraft === "" && customHostnames.length > 0) {
-            setCustomHostnames((prev) => prev.slice(0, -1));
-        }
-    }
-
-    async function save() {
-        setSaving(true);
-        setError(null);
-        // Fold an uncommitted draft in so typing then saving does not drop the last hostname.
-        const draft = hostnameDraft.trim();
-        const hostnames = draft
-            ? Array.from(new Set([...customHostnames, draft]))
-            : customHostnames;
-        try {
-            const {error: expErr} = await updateServerExposure({
-                path: {id: server.id},
-                body: {
-                    exposed_externally: exposedExternally,
-                    // Disabling exposure unsets the hostnames; don't resend stale state values.
-                    public_subdomain: exposedExternally ? publicSubdomain || null : null,
-                    custom_hostname: exposedExternally && hostnames.length > 0 ? hostnames.join(",") : null,
-                },
-            });
-            if (expErr) {
-                setError(expErr.message ?? "Failed to save");
-                return;
-            }
-            onSaved();
-            setEditing(false);
-        } catch {
-            setError("Failed to save");
-        } finally {
-            setSaving(false);
+        } else if (e.key === "Backspace" && draft.hostnameDraft === "" && draft.customHostnames.length > 0) {
+            setDraft((prev) => ({...prev, customHostnames: prev.customHostnames.slice(0, -1)}));
         }
     }
 
@@ -97,20 +112,26 @@ export function EditExposure({server, onSaved}: EditExposureProps) {
             error={error}
             onEdit={open}
             onCancel={() => setEditing(false)}
-            onSave={() => void save()}
+            onSave={() => void handleSave()}
         >
             <div>
-                <InfoRow label="Exposed" value={server.exposed_externally ? "Yes" : "No"}/>
-                <InfoRow label="Public Subdomain" value={server.public_subdomain ?? "-"}/>
+                <InfoRow label="Exposed" value={server.exposed_externally ? "Yes" : "No"} />
+                <InfoRow label="Public Subdomain" value={server.public_subdomain ?? "-"} />
                 <InfoRow
                     label="Custom Hostnames"
-                    value={savedHostnames.length > 0 ? (
-                        <span className="flex flex-wrap justify-end gap-1">
-                            {savedHostnames.map((h) => <TagChip key={h} label={h}/>)}
-                        </span>
-                    ) : "-"}
+                    value={
+                        savedHostnames.length > 0 ? (
+                            <span className="flex flex-wrap justify-end gap-1">
+                                {savedHostnames.map((h) => (
+                                    <TagChip key={h} label={h} />
+                                ))}
+                            </span>
+                        ) : (
+                            "-"
+                        )
+                    }
                 />
-                {server.canonical_hostname && <InfoRow label="Canonical" value={server.canonical_hostname}/>}
+                {server.canonical_hostname && <InfoRow label="Canonical" value={server.canonical_hostname} />}
             </div>
             <div className="space-y-3">
                 <EditFieldRow label="Expose Externally">
@@ -118,37 +139,39 @@ export function EditExposure({server, onSaved}: EditExposureProps) {
                         <input
                             type="checkbox"
                             id="expose-externally"
-                            checked={exposedExternally}
-                            onChange={(e) => setExposedExternally(e.target.checked)}
-                            className="accent-[var(--accent)] w-4 h-4"
+                            checked={draft.exposedExternally}
+                            onChange={(e) => setDraft((p) => ({...p, exposedExternally: e.target.checked}))}
+                            className="h-4 w-4 accent-[var(--accent)]"
                         />
-                        <label htmlFor="expose-externally" className="text-xs font-mono text-text-primary">
+                        <label htmlFor="expose-externally" className="font-mono text-xs text-text-primary">
                             Expose via mc-router
                         </label>
                     </div>
                 </EditFieldRow>
-                {exposedExternally && (
+                {draft.exposedExternally && (
                     <>
                         <EditFieldRow label="Public Subdomain">
                             <EditInput
-                                value={publicSubdomain}
-                                onChange={(e) => setPublicSubdomain(e.target.value)}
+                                value={draft.publicSubdomain}
+                                onChange={(e) => setDraft((p) => ({...p, publicSubdomain: e.target.value}))}
                                 placeholder="myserver"
                             />
-                            <p className="text-xs text-text-muted mt-1">Subdomain under the platform domain (e.g. myserver.mc.example.com)</p>
+                            <p className="mt-1 text-xs text-text-muted">
+                                Subdomain under the platform domain (e.g. myserver.mc.example.com)
+                            </p>
                         </EditFieldRow>
                         <EditFieldRow label="Custom Hostnames">
-                            {customHostnames.length > 0 && (
+                            {draft.customHostnames.length > 0 && (
                                 <div className="flex flex-wrap gap-1.5">
-                                    {customHostnames.map((h) => (
-                                        <TagChip key={h} label={h} onRemove={() => removeHostname(h)}/>
+                                    {draft.customHostnames.map((h) => (
+                                        <TagChip key={h} label={h} onRemove={() => removeHostname(h)} />
                                     ))}
                                 </div>
                             )}
-                            <div className="flex items-center gap-2 mt-1.5">
+                            <div className="mt-1.5 flex items-center gap-2">
                                 <EditInput
-                                    value={hostnameDraft}
-                                    onChange={(e) => setHostnameDraft(e.target.value)}
+                                    value={draft.hostnameDraft}
+                                    onChange={(e) => setDraft((p) => ({...p, hostnameDraft: e.target.value}))}
                                     onKeyDown={onDraftKeyDown}
                                     onBlur={addDraft}
                                     placeholder="play.example.com"
@@ -156,12 +179,14 @@ export function EditExposure({server, onSaved}: EditExposureProps) {
                                 <button
                                     type="button"
                                     onClick={addDraft}
-                                    className="shrink-0 px-3 py-1.5 rounded border border-border text-xs font-heading font-bold uppercase tracking-wider text-text-dim hover:text-text-primary hover:border-accent transition-colors"
+                                    className="shrink-0 rounded border border-border px-3 py-1.5 font-heading text-xs font-bold tracking-wider text-text-dim uppercase transition-colors hover:border-accent hover:text-text-primary"
                                 >
                                     Add
                                 </button>
                             </div>
-                            <p className="text-xs text-text-muted mt-1">Your own domains (bring-your-own-DNS). Separate multiple with commas or Enter.</p>
+                            <p className="mt-1 text-xs text-text-muted">
+                                Your own domains (bring-your-own-DNS). Separate multiple with commas or Enter.
+                            </p>
                         </EditFieldRow>
                     </>
                 )}

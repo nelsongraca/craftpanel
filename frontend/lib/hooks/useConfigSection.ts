@@ -5,7 +5,7 @@ import {useCallback, useEffect, useState} from "react";
 /** The `{data, error}` envelope shape the generated SDK returns. */
 export interface ConfigResult<T> {
     data?: T;
-    error?: { message?: string };
+    error?: {message?: string};
 }
 
 export interface ConfigSectionOptions<T> {
@@ -15,6 +15,8 @@ export interface ConfigSectionOptions<T> {
     load?: () => Promise<ConfigResult<T>>;
     /** Persists the draft. An `error` sets the section error; a returned `data` is passed back to the caller. */
     persist: (draft: T) => Promise<ConfigResult<unknown>>;
+    /** Error shown when persist throws/rejects or returns an error without a message. */
+    failureMessage?: string;
 }
 
 export interface ConfigSection<T> {
@@ -30,6 +32,10 @@ export interface ConfigSection<T> {
     /** Persists the draft, then reloads (when `load` exists) or snapshots it as saved. */
     save: () => Promise<ConfigResult<unknown>>;
     discard: () => void;
+    /** Re-seeds draft + saved snapshot (e.g. opening a prop-driven edit form) and clears the error. */
+    reset: (value: T) => void;
+    /** Data returned by the latest successful persist (cleared when a new save starts). */
+    savedData: unknown;
 }
 
 /**
@@ -38,12 +44,18 @@ export interface ConfigSection<T> {
  * lives here. A section with no `load` is prop-driven (draft starts at `initial`, and a successful
  * save snapshots the draft).
  */
-export function useConfigSection<T>({initial, load, persist}: ConfigSectionOptions<T>): ConfigSection<T> {
+export function useConfigSection<T>({
+    initial,
+    load,
+    persist,
+    failureMessage = "Save failed",
+}: ConfigSectionOptions<T>): ConfigSection<T> {
     const [draft, setDraft] = useState<T>(initial);
     const [saved, setSaved] = useState<T>(initial);
     const [loading, setLoading] = useState(load != null);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [savedData, setSavedData] = useState<unknown>(undefined);
 
     const reload = useCallback(async () => {
         if (!load) return;
@@ -66,19 +78,37 @@ export function useConfigSection<T>({initial, load, persist}: ConfigSectionOptio
     const save = useCallback(async (): Promise<ConfigResult<unknown>> => {
         setSaving(true);
         setError(null);
-        const res = await persist(draft);
+        setSavedData(undefined);
+        let res: ConfigResult<unknown>;
+        try {
+            res = await persist(draft);
+        } catch {
+            const failed: ConfigResult<unknown> = {error: {message: failureMessage}};
+            setError(failureMessage);
+            setSaving(false);
+            return failed;
+        }
         if (res.error) {
-            setError(res.error.message ?? "Save failed");
-        } else if (load) {
-            await reload();
+            setError(res.error.message ?? failureMessage);
         } else {
-            setSaved(draft);
+            if (load) {
+                await reload();
+            } else {
+                setSaved(draft);
+            }
+            setSavedData(res.data);
         }
         setSaving(false);
         return res;
-    }, [draft, persist, load, reload]);
+    }, [draft, persist, load, reload, failureMessage]);
 
     const discard = useCallback(() => setDraft(saved), [saved]);
+
+    const reset = useCallback((value: T) => {
+        setDraft(value);
+        setSaved(value);
+        setError(null);
+    }, []);
 
     return {
         draft,
@@ -91,5 +121,7 @@ export function useConfigSection<T>({initial, load, persist}: ConfigSectionOptio
         setError,
         save,
         discard,
+        reset,
+        savedData,
     };
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect, useState} from "react";
+import {useConfigSection} from "@/lib/hooks/useConfigSection";
 import {InfoRow} from "@/components/edit/info-row";
 import {EditFieldRow, EditInput, EditSelect, EditTextarea, EditSection} from "@/components/edit/edit-fields";
 import {McVersionSelect} from "@/components/ui/mc-version";
@@ -24,6 +25,30 @@ interface EditGeneralProps {
     onSaved: () => void;
 }
 
+type GeneralDraft = {
+    displayName: string;
+    description: string;
+    networkId: string;
+    mcVersion: string;
+    expiresAt: string;
+    disabled: boolean;
+    jvmMetricsEnabled: boolean;
+    dataDirName: string;
+};
+
+function draftFromServer(server: Server): GeneralDraft {
+    return {
+        displayName: server.display_name,
+        description: server.description ?? "",
+        networkId: server.network_id ?? "",
+        mcVersion: server.mc_version,
+        expiresAt: server.expires_at ? server.expires_at.slice(0, 16) : "",
+        disabled: server.disabled ?? false,
+        jvmMetricsEnabled: server.jvm_metrics_enabled ?? true,
+        dataDirName: server.data_dir_name ?? "",
+    };
+}
+
 export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: EditGeneralProps) {
     const isCustom = isCustomType(server.server_type);
     const isPicolimbo = isPicolimboType(server.server_type);
@@ -32,116 +57,88 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
     const canOverrideDir = hasPermission(permissions, "server.dir_override");
 
     const [editing, setEditing] = useState(false);
-    const [displayName, setDisplayName] = useState("");
-    const [description, setDescription] = useState("");
-    const [networkId, setNetworkId] = useState("");
-    const [mcVersion, setMcVersion] = useState("");
-    const [expiresAt, setExpiresAt] = useState<string>(""); // datetime-local string
-    const [disabled, setDisabled] = useState(false);
-    const [jvmMetricsEnabled, setJvmMetricsEnabled] = useState(true);
-    const [dataDirName, setDataDirName] = useState("");
-    const [saving, setSaving] = useState(false);
-    const [error, setError] = useState<string | null>(null);
     const [networks, setNetworks] = useState<Network[]>([]);
-
-    function open() {
-        setDisplayName(server.display_name);
-        setDescription(server.description ?? "");
-        setNetworkId(server.network_id ?? "");
-        setMcVersion(server.mc_version);
-        setExpiresAt(server.expires_at ? server.expires_at.slice(0, 16) : "");
-        setDisabled(server.disabled ?? false);
-        setJvmMetricsEnabled(server.jvm_metrics_enabled ?? true);
-        setDataDirName(server.data_dir_name ?? "");
-        setError(null);
-        setEditing(true);
-        if (networks.length === 0) {
-            listNetworks().then(({data}) => {
-                if (data) setNetworks(data);
-            });
-        }
-    }
-
-    useEffect(() => {
-        if (networks.length === 0) {
-            listNetworks().then(({data}) => {
-                if (data) setNetworks(data);
-            });
-        }
-        if (forceOpenSignal !== undefined) open();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [forceOpenSignal]);
-
-    async function save() {
-        setSaving(true);
-        setError(null);
-        try {
+    const {draft, setDraft, saving, error, reset, save} = useConfigSection<GeneralDraft>({
+        initial: draftFromServer(server),
+        persist: async (d) => {
             const body: Record<string, unknown> = {};
-            if (displayName !== server.display_name) body.display_name = displayName;
-            if (description !== (server.description ?? "")) body.description = description || "";
-            if (networkId !== (server.network_id ?? "")) body.network_id = networkId || "";
-            if (mcVersion !== server.mc_version) body.mc_version = mcVersion;
-            if (jvmMetricsEnabled !== (server.jvm_metrics_enabled ?? true))
-                body.jvm_metrics_enabled = jvmMetricsEnabled;
+            if (d.displayName !== server.display_name) body.display_name = d.displayName;
+            if (d.description !== (server.description ?? "")) body.description = d.description || "";
+            if (d.networkId !== (server.network_id ?? "")) body.network_id = d.networkId || "";
+            if (d.mcVersion !== server.mc_version) body.mc_version = d.mcVersion;
+            if (d.jvmMetricsEnabled !== (server.jvm_metrics_enabled ?? true))
+                body.jvm_metrics_enabled = d.jvmMetricsEnabled;
 
             // Update general fields via PATCH /servers/{id}
             const {error: updateErr} = await updateServer({
                 path: {id: server.id},
                 body: body as Parameters<typeof updateServer>[0]["body"],
             });
-            if (updateErr) {
-                setError(updateErr.message ?? "Failed to save");
-                return;
-            }
+            if (updateErr) return {error: updateErr};
 
             // Update expiration via dedicated endpoint if permission and changed
             if (canSetExpiry) {
                 const prev = server.expires_at ? server.expires_at.slice(0, 16) : "";
-                if (expiresAt !== prev) {
+                if (d.expiresAt !== prev) {
                     const {error: expireErr} = await updateServerExpiration({
                         path: {id: server.id},
-                        body: expiresAt ? {expires_at: new Date(expiresAt).toISOString()} : {expires_at: null},
+                        body: d.expiresAt ? {expires_at: new Date(d.expiresAt).toISOString()} : {expires_at: null},
                     });
-                    if (expireErr) {
-                        setError(expireErr.message ?? "Failed to save expiration");
-                        return;
-                    }
+                    if (expireErr) return {error: {message: expireErr.message ?? "Failed to save expiration"}};
                 }
             }
 
             // Update disabled state via dedicated endpoint if permission and changed
-            if (canDisable && disabled !== (server.disabled ?? false)) {
+            if (canDisable && d.disabled !== (server.disabled ?? false)) {
                 const {error: disableErr} = await setServerDisabled({
                     path: {id: server.id},
-                    body: {disabled},
+                    body: {disabled: d.disabled},
                 });
-                if (disableErr) {
-                    setError(disableErr.message ?? "Failed to update disabled state");
-                    return;
-                }
+                if (disableErr) return {error: {message: disableErr.message ?? "Failed to update disabled state"}};
             }
 
             // Data directory override via dedicated endpoint if permission and changed
             if (canOverrideDir) {
                 const prev = server.data_dir_name ?? "";
-                if (dataDirName.trim() !== prev) {
+                if (d.dataDirName.trim() !== prev) {
                     const {error: dirErr} = await updateServerDataDir({
                         path: {id: server.id},
-                        body: {data_dir_name: dataDirName.trim() || null},
+                        body: {data_dir_name: d.dataDirName.trim() || null},
                     });
-                    if (dirErr) {
-                        setError(dirErr.message ?? "Failed to update data directory");
-                        return;
-                    }
+                    if (dirErr) return {error: {message: dirErr.message ?? "Failed to update data directory"}};
                 }
             }
 
+            return {};
+        },
+        failureMessage: "Failed to save",
+    });
+
+    useEffect(() => {
+        let cancelled = false;
+        listNetworks().then(({data}) => {
+            if (!cancelled && data) setNetworks(data);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    function open() {
+        reset(draftFromServer(server));
+        setEditing(true);
+    }
+
+    useEffect(() => {
+        if (forceOpenSignal !== undefined) open();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [forceOpenSignal]);
+
+    async function handleSave() {
+        const res = await save();
+        if (!res.error) {
             onSaved();
             setEditing(false);
-        } catch {
-            setError("Failed to save");
-        } finally {
-            setSaving(false);
         }
     }
 
@@ -153,7 +150,7 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
             error={error}
             onEdit={open}
             onCancel={() => setEditing(false)}
-            onSave={() => void save()}
+            onSave={() => void handleSave()}
         >
             <div>
                 <InfoRow label="Display Name" value={server.display_name} />
@@ -169,20 +166,23 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
             <div className="space-y-3">
                 <EditFieldRow label="Display Name">
                     <EditInput
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
+                        value={draft.displayName}
+                        onChange={(e) => setDraft((p) => ({...p, displayName: e.target.value}))}
                         placeholder={server.display_name}
                     />
                 </EditFieldRow>
                 <EditFieldRow label="Description">
                     <EditTextarea
-                        value={description}
-                        onChange={(e) => setDescription(e.target.value)}
+                        value={draft.description}
+                        onChange={(e) => setDraft((p) => ({...p, description: e.target.value}))}
                         placeholder="Optional description"
                     />
                 </EditFieldRow>
                 <EditFieldRow label="Network">
-                    <EditSelect value={networkId} onChange={(e) => setNetworkId(e.target.value)}>
+                    <EditSelect
+                        value={draft.networkId}
+                        onChange={(e) => setDraft((p) => ({...p, networkId: e.target.value}))}
+                    >
                         <option value="">None</option>
                         {networks.map((n) => (
                             <option key={n.id} value={n.id}>
@@ -195,8 +195,8 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
                     <EditFieldRow label="Expires At">
                         <EditInput
                             type="datetime-local"
-                            value={expiresAt}
-                            onChange={(e) => setExpiresAt(e.target.value)}
+                            value={draft.expiresAt}
+                            onChange={(e) => setDraft((p) => ({...p, expiresAt: e.target.value}))}
                             placeholder="Optional expiration date/time"
                         />
                     </EditFieldRow>
@@ -204,9 +204,12 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
                 {canDisable && (
                     <EditFieldRow label="Disabled">
                         <div className="flex items-center gap-3">
-                            <Switch checked={disabled} onCheckedChange={setDisabled} />
+                            <Switch
+                                checked={draft.disabled}
+                                onCheckedChange={(checked) => setDraft((p) => ({...p, disabled: checked}))}
+                            />
                             <span className="text-xs text-text-muted">
-                                {disabled
+                                {draft.disabled
                                     ? "Server cannot be started until re-enabled. If running, it will be stopped."
                                     : "Server can be started and stopped normally."}
                             </span>
@@ -216,8 +219,8 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
                 {canOverrideDir && (
                     <EditFieldRow label="Data Directory">
                         <EditInput
-                            value={dataDirName}
-                            onChange={(e) => setDataDirName(e.target.value)}
+                            value={draft.dataDirName}
+                            onChange={(e) => setDraft((p) => ({...p, dataDirName: e.target.value}))}
                             placeholder={server.id}
                         />
                         <p className="mt-1 text-xs text-text-muted">
@@ -230,8 +233,8 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
                 {!isPicolimbo && (
                     <EditFieldRow label="Minecraft Version">
                         <McVersionSelect
-                            value={mcVersion}
-                            onChange={setMcVersion}
+                            value={draft.mcVersion}
+                            onChange={(v) => setDraft((p) => ({...p, mcVersion: v}))}
                             placeholder="1.21.4"
                             fieldSize="sm"
                             surface="bg"
@@ -242,9 +245,12 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
                 {!isPicolimbo && (
                     <EditFieldRow label="JVM Metrics">
                         <div className="flex items-center gap-3">
-                            <Switch checked={jvmMetricsEnabled} onCheckedChange={setJvmMetricsEnabled} />
+                            <Switch
+                                checked={draft.jvmMetricsEnabled}
+                                onCheckedChange={(checked) => setDraft((p) => ({...p, jvmMetricsEnabled: checked}))}
+                            />
                             <span className="text-xs text-text-muted">
-                                {jvmMetricsEnabled
+                                {draft.jvmMetricsEnabled
                                     ? "Collect JVM heap and non-heap usage for this server."
                                     : "JVM memory metrics are not collected for this server."}
                             </span>

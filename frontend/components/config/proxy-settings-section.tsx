@@ -1,9 +1,11 @@
 "use client";
 
-import {useCallback, useState} from "react";
+import {useCallback} from "react";
 import {getProxySettings, updateProxySettings} from "@/lib/generated/sdk.gen";
 import {SelectField} from "@/components/ui/form-elements";
 import {useConfigSection} from "@/lib/hooks/useConfigSection";
+import {UnsavedBar} from "@/components/config/unsaved-bar";
+import {ForwardingWarnings} from "@/components/config/forwarding-warnings";
 import {isVelocityType} from "@/lib/server-types";
 
 const VELOCITY_FORWARDING_MODES = ["NONE", "LEGACY", "MODERN", "BUNGEEGUARD"];
@@ -16,8 +18,6 @@ type ProxySettingsDraft = {
 };
 
 export function ProxySettingsSection({serverId, serverType}: {serverId: string; serverType: string}) {
-    const [forwardingWarnings, setForwardingWarnings] = useState<string[]>([]);
-
     const isVelocity = isVelocityType(serverType);
 
     const load = useCallback(async () => {
@@ -34,29 +34,21 @@ export function ProxySettingsSection({serverId, serverType}: {serverId: string; 
         };
     }, [serverId]);
 
-    const {draft, setDraft, isDirty, loading, saving, error, save, discard} = useConfigSection<ProxySettingsDraft>({
-        initial: {motd: "", maxPlayers: "", forwardingMode: "", proxyProtocol: false},
-        load,
-        persist: (d) =>
-            updateProxySettings({
-                path: {id: serverId},
-                body: {
-                    motd: d.motd || null,
-                    max_players: d.maxPlayers ? parseInt(d.maxPlayers, 10) : null,
-                    forwarding_mode: d.forwardingMode || null,
-                    proxy_protocol: d.proxyProtocol,
-                },
-            }),
-    });
-
-    async function handleSave() {
-        const res = await save();
-        if (!res.error) {
-            setForwardingWarnings(
-                (res.data as {forwarding_warnings?: string[]} | undefined)?.forwarding_warnings ?? [],
-            );
-        }
-    }
+    const {draft, setDraft, isDirty, loading, saving, error, save, discard, savedData} =
+        useConfigSection<ProxySettingsDraft>({
+            initial: {motd: "", maxPlayers: "", forwardingMode: "", proxyProtocol: false},
+            load,
+            persist: (d) =>
+                updateProxySettings({
+                    path: {id: serverId},
+                    body: {
+                        motd: d.motd || null,
+                        max_players: d.maxPlayers ? parseInt(d.maxPlayers, 10) : null,
+                        forwarding_mode: d.forwardingMode || null,
+                        proxy_protocol: d.proxyProtocol,
+                    },
+                }),
+        });
 
     if (loading) {
         return <div className="px-4 py-10 text-center text-sm text-text-muted">Loading{"\u2026"}</div>;
@@ -159,32 +151,9 @@ export function ProxySettingsSection({serverId, serverType}: {serverId: string; 
                     </div>
                 )}
 
-                {forwardingWarnings.length > 0 && (
-                    <div className="space-y-1 rounded border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-                        {forwardingWarnings.map((w, i) => (
-                            <p key={i}>{w}</p>
-                        ))}
-                    </div>
-                )}
+                <ForwardingWarnings result={savedData} />
 
-                {isDirty && (
-                    <div className="flex items-center gap-2 border-t border-border pt-2">
-                        <span className="text-xs text-text-muted">Unsaved changes</span>
-                        <button
-                            onClick={discard}
-                            className="rounded border border-border px-3 py-1.5 font-heading text-xs font-bold tracking-widest text-text-dim uppercase transition-colors hover:border-text-muted"
-                        >
-                            Discard
-                        </button>
-                        <button
-                            onClick={handleSave}
-                            disabled={saving}
-                            className="rounded bg-accent px-3 py-1.5 font-heading text-xs font-bold tracking-widest text-on-accent uppercase transition-colors hover:bg-accent-bright disabled:opacity-60"
-                        >
-                            {saving ? "Saving\u2026" : "Save"}
-                        </button>
-                    </div>
-                )}
+                {isDirty && <UnsavedBar onDiscard={discard} onSave={() => void save()} saving={saving} />}
             </div>
         </div>
     );

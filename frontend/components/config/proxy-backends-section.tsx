@@ -9,6 +9,8 @@ import {Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter} from "@/
 import {Empty, EmptyDescription} from "@/components/ui/empty";
 import {SelectField} from "@/components/ui/form-elements";
 import {useConfigSection} from "@/lib/hooks/useConfigSection";
+import {UnsavedBar} from "@/components/config/unsaved-bar";
+import {ForwardingWarnings} from "@/components/config/forwarding-warnings";
 import {isProxyType} from "@/lib/server-types";
 
 function slugify(name: string): string {
@@ -131,7 +133,6 @@ export function ProxyBackendsSection({
 }) {
     const [networkServers, setNetworkServers] = useState<ServerResponse[]>([]);
     const [showAddModal, setShowAddModal] = useState(false);
-    const [forwardingWarnings, setForwardingWarnings] = useState<string[]>([]);
 
     const load = useCallback(async () => {
         const [backendsRes, serversRes] = await Promise.all([getProxyBackends({path: {id: serverId}}), listServers()]);
@@ -167,6 +168,7 @@ export function ProxyBackendsSection({
         error,
         save,
         discard,
+        savedData,
     } = useConfigSection<EditableBackend[]>({
         initial: [],
         load,
@@ -235,15 +237,6 @@ export function ProxyBackendsSection({
         ]);
     }
 
-    async function handleSave() {
-        const res = await save();
-        if (!res.error) {
-            setForwardingWarnings(
-                (res.data as {forwarding_warnings?: string[]} | undefined)?.forwarding_warnings ?? [],
-            );
-        }
-    }
-
     if (loading) {
         return <div className="px-4 py-10 text-center text-sm text-text-muted">Loading{"\u2026"}</div>;
     }
@@ -279,13 +272,7 @@ export function ProxyBackendsSection({
                     </div>
                 )}
 
-                {forwardingWarnings.length > 0 && (
-                    <div className="space-y-1 rounded border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-                        {forwardingWarnings.map((w, i) => (
-                            <p key={i}>{w}</p>
-                        ))}
-                    </div>
-                )}
+                <ForwardingWarnings result={savedData} />
 
                 {!networkId && (
                     <div className="flex items-center justify-between gap-3 rounded border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
@@ -401,26 +388,7 @@ export function ProxyBackendsSection({
                     </div>
                 )}
 
-                {isDirty && (
-                    <div className="flex items-center justify-between border-t border-border pt-2">
-                        <span className="text-xs text-text-muted">Unsaved changes</span>
-                        <div className="flex gap-2">
-                            <button
-                                onClick={discard}
-                                className="rounded border border-border px-3 py-1.5 font-heading text-xs font-bold tracking-widest text-text-dim uppercase transition-colors hover:border-text-muted"
-                            >
-                                Discard
-                            </button>
-                            <button
-                                onClick={handleSave}
-                                disabled={saving}
-                                className="rounded bg-accent px-3 py-1.5 font-heading text-xs font-bold tracking-widest text-on-accent uppercase transition-colors hover:bg-accent-bright disabled:opacity-60"
-                            >
-                                {saving ? "Saving\u2026" : "Save"}
-                            </button>
-                        </div>
-                    </div>
-                )}
+                {isDirty && <UnsavedBar onDiscard={discard} onSave={() => void save()} saving={saving} />}
             </div>
 
             {showAddModal && (

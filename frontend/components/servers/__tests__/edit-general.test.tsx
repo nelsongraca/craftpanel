@@ -1,5 +1,5 @@
 import {describe, it, expect, vi, beforeEach} from "vitest";
-import {render, screen} from "@testing-library/react";
+import {render, screen, waitFor} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {EditGeneral} from "../edit-general";
 
@@ -138,6 +138,14 @@ describe("EditGeneral", () => {
         render(<EditGeneral server={makeServer({server_type: "PICOLIMBO"})} permissions={["*"]} onSaved={vi.fn()} />);
         await user.click(screen.getByTitle("Edit General Settings"));
         expect(screen.queryByText("JVM Metrics", {exact: true})).not.toBeInTheDocument();
+    });
+
+    it("loads networks once even when the edit form is opened", async () => {
+        const user = userEvent.setup();
+        render(<EditGeneral server={makeServer()} permissions={["*"]} onSaved={vi.fn()} />);
+        await waitFor(() => expect(listNetworks).toHaveBeenCalledTimes(1));
+        await user.click(screen.getByTitle("Edit General Settings"));
+        await waitFor(() => expect(listNetworks).toHaveBeenCalledTimes(1));
     });
 
     it("calls updateServerExpiration when the expiry changes", async () => {
