@@ -122,10 +122,14 @@ Returns raw 1-minute metric snapshots for the requested time range.
 
 **Query parameters:**
 
-| Param  | Required | Description              |
-|--------|----------|--------------------------|
-| `from` | Yes      | ISO 8601 start timestamp |
-| `to`   | Yes      | ISO 8601 end timestamp   |
+| Param   | Required             | Description                                        |
+|---------|----------------------|----------------------------------------------------|
+| `from`  | With `to`            | ISO 8601 range start                               |
+| `to`    | With `from`          | ISO 8601 range end                                 |
+| `limit` | No (no-range queries) | Newest sample count, 1–360 (default 60)           |
+
+Provide both `from` and `to` for a time range, or omit both and optionally pass `limit` to fetch
+the newest samples. Supplying only one of `from`/`to` returns `400`.
 
 **Response `200`:**
 

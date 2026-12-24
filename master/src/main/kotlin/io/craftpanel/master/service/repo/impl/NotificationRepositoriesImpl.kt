@@ -8,9 +8,11 @@ import io.craftpanel.master.database.schema.NotificationChannels
 import io.craftpanel.master.database.schema.PushSubscriptions
 import io.craftpanel.master.database.schema.SystemSettings
 import io.craftpanel.master.database.schema.Users
+import io.craftpanel.master.notifications.ChannelTarget
 import io.craftpanel.master.notifications.NotificationChannelConfig
 import io.craftpanel.master.notifications.NotificationChannelRow
 import io.craftpanel.master.notifications.NotificationChannelScope
+import io.craftpanel.master.notifications.NotificationChannelScopeMatcher
 import io.craftpanel.master.notifications.NotificationChannelScopeType
 import io.craftpanel.master.notifications.NotificationChannelType
 import io.craftpanel.master.notifications.PushSubscriptionRow
@@ -199,39 +201,17 @@ class NotificationChannelRepositoryImpl : NotificationChannelRepository {
     }
 
     override fun listEnabledAttachable(scopeType: ScopeType, scopeId: Uuid, networkId: Uuid?): List<NotificationChannelRow> = transaction {
-        val conditions = mutableListOf<Op<Boolean>>()
-        when (scopeType) {
-            ScopeType.SERVER -> {
-                conditions += NotificationChannelScopes.scopeType eq NotificationChannelScopeType.ALL_SERVERS.name
-                networkId?.let {
-                    conditions += (NotificationChannelScopes.scopeType eq NotificationChannelScopeType.NETWORK.name) and
-                        (NotificationChannelScopes.scopeId eq it)
-                }
-                conditions += (NotificationChannelScopes.scopeType eq NotificationChannelScopeType.SERVER.name) and
-                    (NotificationChannelScopes.scopeId eq scopeId)
-            }
-
-            ScopeType.NODE -> {
-                conditions += NotificationChannelScopes.scopeType eq NotificationChannelScopeType.ALL_NODES.name
-                conditions += (NotificationChannelScopes.scopeType eq NotificationChannelScopeType.NODE.name) and
-                    (NotificationChannelScopes.scopeId eq scopeId)
-            }
-
+        val target = when (scopeType) {
+            ScopeType.SERVER -> ChannelTarget.Server(scopeId, networkId)
+            ScopeType.NODE -> ChannelTarget.Node(scopeId)
             else -> return@transaction emptyList()
         }
-        if (conditions.isEmpty()) return@transaction emptyList()
-        val condition = conditions.reduce { a, b -> a or b }
-        val channelIds = NotificationChannelScopes.selectAll()
-            .where { condition }
-            .map { it[NotificationChannelScopes.channelId].value }
-            .distinct()
-        if (channelIds.isEmpty()) return@transaction emptyList()
         loadChannels(
             NotificationChannels.selectAll()
-                .where { (NotificationChannels.id inList channelIds) and (NotificationChannels.enabled eq true) }
+                .where { NotificationChannels.enabled eq true }
                 .orderBy(NotificationChannels.name)
                 .toList()
-        )
+        ).filter { NotificationChannelScopeMatcher.covers(it.scopes, target) }
     }
 }
 

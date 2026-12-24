@@ -9,6 +9,7 @@ import io.craftpanel.master.domain.AgentEvent
 import io.craftpanel.master.grpc.*
 import io.craftpanel.master.grpc.handlers.*
 import io.craftpanel.master.notifications.*
+import io.craftpanel.master.notifications.providers.ChannelProviders
 import io.craftpanel.master.scheduler.BackupJobHandler
 import io.craftpanel.master.scheduler.RconCommandJobHandler
 import io.craftpanel.master.scheduler.RetentionJanitor
@@ -170,7 +171,8 @@ val appModule = module {
     single { AlertAudienceResolver(get()) }
     single { WebPushSender(get(), get(), get(), get(named("notificationJson"))) }
     single { AlertContextFactory(get(), get(), get()) }
-    single { NotificationChannelSender(get(), get(named("notificationJson")), get(named("notificationHttpClient"))) }
+    single { ChannelProviders() }
+    single { NotificationChannelSender(get(), get(named("notificationJson")), get(named("notificationHttpClient")), providers = get()) }
     single { ThresholdChannelRouter(get(), get(), get()) }
     single(createdAtStart = true) {
         NotificationDispatcher(
@@ -181,7 +183,7 @@ val appModule = module {
         ).also { it.start(get(named("appScope"))) }
     }
     single { PushSubscriptionService(get()) }
-    single { NotificationChannelService(get(), get(), get(), get(), get(), get()) }
+    single { NotificationChannelService(get(), get(), get(), get(), get(), get(), providers = get()) }
 
     // Bounded time-series: prunes status history + metrics past `metric_retention_days`.
     single(createdAtStart = true) {

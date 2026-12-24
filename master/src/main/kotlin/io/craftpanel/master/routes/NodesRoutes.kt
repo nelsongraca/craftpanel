@@ -8,6 +8,7 @@ import io.ktor.server.auth.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 fun Route.nodesRoutes(nodeService: NodeService) {
@@ -179,9 +180,17 @@ fun Route.nodesRoutes(nodeService: NodeService) {
             get("/{id}/metrics", {
                 operationId = "getNodeMetrics"
                 summary = "Get node metrics"
-                request { pathParameter<String>("id") }
+                description = "Returns columnar metric samples. Provide both from and to (ISO-8601) for a time range; " +
+                    "otherwise the newest `limit` samples (default 60) are returned."
+                request {
+                    pathParameter<String>("id")
+                    queryParameter<String>("from") { description = "Range start (ISO-8601); requires to" }
+                    queryParameter<String>("to") { description = "Range end (ISO-8601); requires from" }
+                    queryParameter<Int>("limit") { description = "Newest sample count when no range is given (1-360, default 60)" }
+                }
                 response {
                     code(HttpStatusCode.OK) { body<NodeMetricsResponse>() }
+                    code(HttpStatusCode.BadRequest) { body<ErrorResponse>() }
                     code(HttpStatusCode.NotFound) { body<ErrorResponse>() }
                     code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
                     code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
@@ -190,6 +199,16 @@ fun Route.nodesRoutes(nodeService: NodeService) {
                 call.requirePermission(Permission.SYSTEM_NODES)
                 val id = parseNodeId(call.parameters["id"])
                     ?: return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid node ID"))
+                val fromRaw = call.request.queryParameters["from"]
+                val toRaw = call.request.queryParameters["to"]
+                if (fromRaw != null || toRaw != null) {
+                    val from = fromRaw?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                    val to = toRaw?.let { runCatching { Instant.parse(it) }.getOrNull() }
+                    if (from == null || to == null) {
+                        return@get call.respond(HttpStatusCode.BadRequest, ErrorResponse("from and to required (ISO8601)"))
+                    }
+                    return@get call.respond(nodeService.getNodeMetrics(id, from, to))
+                }
                 val limit = call.request.queryParameters["limit"]?.toIntOrNull()
                     ?.coerceIn(1, 360) ?: 60
                 call.respond(nodeService.getNodeMetrics(id, limit))

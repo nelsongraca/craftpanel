@@ -1,5 +1,6 @@
 package io.craftpanel.master.service.repo
 
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 data class NodeRow(
@@ -50,6 +51,9 @@ interface NodeRepository {
     fun calculateAllocatedCpuMillicores(id: Uuid): Int
 
     fun getMetrics(nodeId: Uuid, limit: Int): List<NodeMetricsRow>
+
+    /** Metric samples for [nodeId] in [from, to] (inclusive), ordered oldest → newest. */
+    fun getMetricsByRange(nodeId: Uuid, from: Instant, to: Instant): List<NodeMetricsRow>
 
     /** Deletes metric samples recorded strictly before [cutoff]. Returns the number of rows removed. */
     fun deleteMetricsOlderThan(cutoff: kotlin.time.Instant): Int

@@ -4,13 +4,12 @@ import {useCallback, useEffect, useState} from "react";
 import {useParams, useRouter} from "next/navigation";
 import Link from "next/link";
 import {Ban, Check, ChevronRight, KeyRound, Power, RefreshCw, Trash2, X} from "lucide-react";
-import {CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis} from "recharts";
-import {getNode, getNodeMetrics, listServers, recreateNodeRouter} from "@/lib/generated/sdk.gen";
+import {getNode, listServers, recreateNodeRouter} from "@/lib/generated/sdk.gen";
 import {useAuth} from "@/lib/auth-context";
 import {hasPermission} from "@/lib/permissions";
 import {useWs} from "@/lib/ws-context";
 import type {Node} from "@/lib/types";
-import {timeAgo, fmtBytes, fmtMb, fillColorBg, fmtPct, fmtCpuCores, allocatable} from "@/lib/utils/format";
+import {timeAgo, fmtMb, fillColorBg, fmtPct, fmtCpuCores, allocatable} from "@/lib/utils/format";
 import {TokenModal} from "@/components/nodes/token-modal";
 import type {ServerResponse as Server} from "@/lib/generated/types.gen";
 import {HeaderActionButton} from "@/components/servers/header-action-button";
@@ -25,6 +24,7 @@ import {ConfirmDialog} from "@/components/ui/confirm-dialog";
 import {Skeleton} from "@/components/ui/skeleton";
 import {Empty, EmptyDescription} from "@/components/ui/empty";
 import {Tabs, TabsList, TabsTrigger, TabsContent} from "@/components/ui/tabs";
+import {MetricsTab} from "./metrics-tab";
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
@@ -98,7 +98,9 @@ function OverviewTab({
                 </StatCard>
                 <StatCard label="CPU Allocated">
                     <div className="flex flex-col gap-1.5">
-                        <p className="font-mono text-[length:var(--fs-stat)] leading-none text-text-primary">{cpuPct.toFixed(0)}%</p>
+                        <p className="font-mono text-[length:var(--fs-stat)] leading-none text-text-primary">
+                            {cpuPct.toFixed(0)}%
+                        </p>
                         <p className="font-mono text-xs text-text-muted">
                             {fmtCpuCores(node.allocated_cpu_millicores)} / {fmtCpuCores(allocatableCpuMillicores)}
                         </p>
@@ -111,7 +113,9 @@ function OverviewTab({
                     </div>
                 </StatCard>
                 <StatCard label="Servers">
-                    <p className="font-mono text-[length:var(--fs-stat)] leading-none text-text-primary">{servers.length}</p>
+                    <p className="font-mono text-[length:var(--fs-stat)] leading-none text-text-primary">
+                        {servers.length}
+                    </p>
                     <p className="font-mono text-xs text-text-muted">
                         {servers.filter((s) => s.status === "HEALTHY").length} healthy
                     </p>
@@ -163,276 +167,6 @@ function OverviewTab({
                         </span>
                     </div>
                 </div>
-            </div>
-        </div>
-    );
-}
-
-// ── Metrics tab ───────────────────────────────────────────────────────────────
-
-type TimeRange = "1h" | "6h" | "24h";
-const TIME_RANGE_HOURS: Record<TimeRange, number> = {"1h": 1, "6h": 6, "24h": 24};
-
-type MetricsPoint = {
-    t: string;
-    ts: number;
-    cpu: number;
-    ramUsed: number;
-    ramTotal: number;
-    diskUsed: number;
-    diskTotal: number;
-    netIn: number;
-    netOut: number;
-};
-
-const BUFFER_MAX = 360;
-
-function MetricsTab({nodeId}: {nodeId: string}) {
-    const [range, setRange] = useState<TimeRange>("1h");
-    const [loading, setLoading] = useState(true);
-    const [buffer, setBuffer] = useState<MetricsPoint[]>([]);
-    const {subscribe} = useWs();
-
-    // Initial historical load
-    useEffect(() => {
-        void (async () => {
-            const {data} = await getNodeMetrics({path: {id: nodeId}});
-            if (data) {
-                const pts = data.timestamps.map((t, i) => ({
-                    t,
-                    ts: new Date(t).getTime(),
-                    cpu: data.cpu_percent[i] ?? 0,
-                    ramUsed: data.ram_used_mb[i] ?? 0,
-                    ramTotal: data.ram_total_mb[i] ?? 0,
-                    diskUsed: data.disk_used_bytes[i] ?? 0,
-                    diskTotal: data.disk_total_bytes[i] ?? 0,
-                    netIn: data.net_in_bytes[i] ?? 0,
-                    netOut: data.net_out_bytes[i] ?? 0,
-                }));
-                setBuffer(pts.slice(-BUFFER_MAX));
-            }
-            setLoading(false);
-        })();
-    }, [nodeId]);
-
-    // Live WS updates
-    useEffect(() => {
-        return subscribe("node.metrics", (payload) => {
-            if (payload.node_id !== nodeId) return;
-            const t = payload.recorded_at ?? new Date().toISOString();
-            const pt: MetricsPoint = {
-                t,
-                ts: new Date(t).getTime(),
-                cpu: payload.cpu_percent ?? 0,
-                ramUsed: payload.ram_used_mb ?? 0,
-                ramTotal: payload.ram_total_mb ?? 0,
-                diskUsed: payload.disk_used_bytes ?? 0,
-                diskTotal: payload.disk_total_bytes ?? 0,
-                netIn: payload.net_in_bytes ?? 0,
-                netOut: payload.net_out_bytes ?? 0,
-            };
-            setBuffer((prev) => [...prev.slice(-(BUFFER_MAX - 1)), pt]);
-        });
-    }, [subscribe, nodeId]);
-
-    const cutoff = TIME_RANGE_HOURS[range] * 3600 * 1000;
-    const now = new Date().getTime();
-    const points = buffer.filter((p) => p.ts >= now - cutoff);
-
-    function fmtAxisTime(t: string) {
-        return new Date(t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
-    }
-
-    const chartStyle = {
-        cartesianGrid: {strokeDasharray: "3 3", stroke: "var(--border)"},
-        xAxis: {tick: {fill: "var(--text-muted)", fontSize: 10}, tickLine: false, axisLine: false},
-        yAxis: {tick: {fill: "var(--text-muted)", fontSize: 10}, tickLine: false, axisLine: false, width: 44},
-        tooltip: {
-            contentStyle: {
-                background: "var(--surface-higher)",
-                border: "1px solid var(--border)",
-                borderRadius: 4,
-                fontSize: 11,
-                color: "var(--text-primary)",
-            },
-        },
-    };
-
-    if (loading) {
-        return (
-            <div className="space-y-4 px-4 py-6">
-                {Array.from({length: 3}).map((_, i) => (
-                    <Skeleton key={i} className="h-40 bg-surface" />
-                ))}
-            </div>
-        );
-    }
-
-    if (points.length === 0) {
-        return (
-            <div className="px-4 py-10">
-                <Empty className="rounded-md border-2 border-border py-10">
-                    <EmptyDescription>No metrics available for the selected time range</EmptyDescription>
-                </Empty>
-            </div>
-        );
-    }
-
-    const lastRamTotal = points.at(-1)?.ramTotal ?? 0;
-    const lastDiskTotal = points.at(-1)?.diskTotal ?? 0;
-
-    return (
-        <div className="space-y-6 px-4 py-6">
-            {/* Time range selector */}
-            <div className="flex items-center gap-1">
-                {(["1h", "6h", "24h"] as TimeRange[]).map((r) => (
-                    <button
-                        key={r}
-                        onClick={() => setRange(r)}
-                        className={[
-                            "rounded border px-3 py-1 font-heading text-xs font-bold tracking-widest uppercase transition-colors",
-                            range === r
-                                ? "border-accent bg-accent text-on-accent"
-                                : "border-border text-text-muted hover:bg-surface-high hover:text-text-primary",
-                        ].join(" ")}
-                    >
-                        {r}
-                    </button>
-                ))}
-            </div>
-
-            {/* CPU % */}
-            <div className="rounded border border-border bg-surface p-4">
-                <p className="mb-4 font-heading text-xs font-bold tracking-widest text-text-muted uppercase">
-                    CPU Utilization
-                </p>
-                <ResponsiveContainer width="100%" height={140}>
-                    <LineChart data={points} margin={{top: 0, right: 8, bottom: 0, left: 0}}>
-                        <CartesianGrid {...chartStyle.cartesianGrid} />
-                        <XAxis dataKey="t" tickFormatter={fmtAxisTime} {...chartStyle.xAxis} />
-                        <YAxis domain={[0, 100]} tickFormatter={(v) => `${v}%`} {...chartStyle.yAxis} />
-                        <Tooltip
-                            {...chartStyle.tooltip}
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            formatter={(v: any) => [`${(v as number).toFixed(1)}%`, "CPU"]}
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            labelFormatter={(t: any) => fmtAxisTime(String(t))}
-                        />
-                        <Line type="monotone" dataKey="cpu" stroke="var(--accent)" strokeWidth={1.5} dot={false} />
-                    </LineChart>
-                </ResponsiveContainer>
-            </div>
-
-            {/* RAM */}
-            <div className="rounded border border-border bg-surface p-4">
-                <p className="mb-4 font-heading text-xs font-bold tracking-widest text-text-muted uppercase">
-                    RAM Usage
-                </p>
-                <ResponsiveContainer width="100%" height={140}>
-                    <LineChart data={points} margin={{top: 0, right: 8, bottom: 0, left: 0}}>
-                        <CartesianGrid {...chartStyle.cartesianGrid} />
-                        <XAxis dataKey="t" tickFormatter={fmtAxisTime} {...chartStyle.xAxis} />
-                        <YAxis tickFormatter={(v) => fmtMb(v)} {...chartStyle.yAxis} />
-                        <Tooltip
-                            {...chartStyle.tooltip}
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            formatter={(v: any) => [fmtMb(v as number), "RAM Used"]}
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            labelFormatter={(t: any) => fmtAxisTime(String(t))}
-                        />
-                        {lastRamTotal > 0 && (
-                            <ReferenceLine
-                                y={lastRamTotal}
-                                stroke="var(--border)"
-                                strokeDasharray="4 2"
-                                label={{
-                                    value: `Total ${fmtMb(lastRamTotal)}`,
-                                    fill: "var(--text-muted)",
-                                    fontSize: 10,
-                                    position: "insideTopRight",
-                                }}
-                            />
-                        )}
-                        <Line type="monotone" dataKey="ramUsed" stroke="var(--healthy)" strokeWidth={1.5} dot={false} />
-                    </LineChart>
-                </ResponsiveContainer>
-            </div>
-
-            {/* Disk */}
-            <div className="rounded border border-border bg-surface p-4">
-                <p className="mb-4 font-heading text-xs font-bold tracking-widest text-text-muted uppercase">
-                    Disk Usage
-                </p>
-                <ResponsiveContainer width="100%" height={140}>
-                    <LineChart data={points} margin={{top: 0, right: 8, bottom: 0, left: 0}}>
-                        <CartesianGrid {...chartStyle.cartesianGrid} />
-                        <XAxis dataKey="t" tickFormatter={fmtAxisTime} {...chartStyle.xAxis} />
-                        <YAxis tickFormatter={(v) => fmtBytes(v)} {...chartStyle.yAxis} />
-                        <Tooltip
-                            {...chartStyle.tooltip}
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            formatter={(v: any) => [fmtBytes(v as number), "Disk Used"]}
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            labelFormatter={(t: any) => fmtAxisTime(String(t))}
-                        />
-                        {lastDiskTotal > 0 && (
-                            <ReferenceLine
-                                y={lastDiskTotal}
-                                stroke="var(--border)"
-                                strokeDasharray="4 2"
-                                label={{
-                                    value: `Total ${fmtBytes(lastDiskTotal)}`,
-                                    fill: "var(--text-muted)",
-                                    fontSize: 10,
-                                    position: "insideTopRight",
-                                }}
-                            />
-                        )}
-                        <Line
-                            type="monotone"
-                            dataKey="diskUsed"
-                            stroke="var(--warning)"
-                            strokeWidth={1.5}
-                            dot={false}
-                        />
-                    </LineChart>
-                </ResponsiveContainer>
-            </div>
-
-            {/* Network */}
-            <div className="rounded border border-border bg-surface p-4">
-                <p className="mb-4 font-heading text-xs font-bold tracking-widest text-text-muted uppercase">
-                    Network I/O
-                </p>
-                <div className="mb-3 flex items-center gap-4">
-                    <div className="flex items-center gap-1.5">
-                        <div className="h-0.5 w-3 rounded" style={{background: "var(--healthy)"}} />
-                        <span className="font-mono text-xs text-text-muted">Net ↓</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                        <div className="h-0.5 w-3 rounded" style={{background: "var(--accent)"}} />
-                        <span className="font-mono text-xs text-text-muted">Net ↑</span>
-                    </div>
-                </div>
-                <ResponsiveContainer width="100%" height={140}>
-                    <LineChart data={points} margin={{top: 0, right: 8, bottom: 0, left: 0}}>
-                        <CartesianGrid {...chartStyle.cartesianGrid} />
-                        <XAxis dataKey="t" tickFormatter={fmtAxisTime} {...chartStyle.xAxis} />
-                        <YAxis tickFormatter={(v) => fmtBytes(v)} {...chartStyle.yAxis} />
-                        <Tooltip
-                            {...chartStyle.tooltip}
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            formatter={(v: any, name: any) => [
-                                fmtBytes(v as number),
-                                name === "netIn" ? "Net ↓" : "Net ↑",
-                            ]}
-                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                            labelFormatter={(t: any) => fmtAxisTime(String(t))}
-                        />
-                        <Line type="monotone" dataKey="netIn" stroke="var(--healthy)" strokeWidth={1.5} dot={false} />
-                        <Line type="monotone" dataKey="netOut" stroke="var(--accent)" strokeWidth={1.5} dot={false} />
-                    </LineChart>
-                </ResponsiveContainer>
             </div>
         </div>
     );

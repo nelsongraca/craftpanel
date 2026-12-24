@@ -1,4 +1,5 @@
 import {render, screen, waitFor} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {beforeEach, describe, expect, it, vi} from "vitest";
 import {MetricsTab} from "../metrics-tab";
 
@@ -86,5 +87,22 @@ describe("MetricsTab", () => {
 
         await waitFor(() => expect(screen.getByText("CPU Utilization")).toBeInTheDocument());
         expect(subscribeMock).toHaveBeenCalledWith("server.metrics", expect.any(Function));
+    });
+
+    it("queries the server range endpoint and re-fetches on range change", async () => {
+        getServerMetrics.mockResolvedValue(series());
+
+        render(<MetricsTab serverId="s1" ramLimitMb={2048} />);
+
+        await waitFor(() => expect(screen.getByText("CPU Utilization")).toBeInTheDocument());
+        const first = getServerMetrics.mock.calls[0][0];
+        expect(first.path).toEqual({id: "s1"});
+        expect(first.query).toEqual({from: expect.any(String), to: expect.any(String)});
+
+        await userEvent.setup().click(screen.getByRole("button", {name: "24h"}));
+
+        await waitFor(() => expect(getServerMetrics).toHaveBeenCalledTimes(2));
+        const second = getServerMetrics.mock.calls[1][0];
+        expect(new Date(second.query.to).getTime() - new Date(second.query.from).getTime()).toBe(24 * 3600 * 1000);
     });
 });

@@ -10,6 +10,7 @@ import io.craftpanel.master.database.schema.ServerNetworks
 import io.craftpanel.master.database.schema.Servers
 import io.craftpanel.master.database.schema.UserGroupAssignments
 import io.craftpanel.master.database.schema.Users
+import io.craftpanel.master.service.EncryptedSettingValue
 import io.craftpanel.master.service.ForbiddenException
 import io.craftpanel.master.service.UnprocessableException
 import io.craftpanel.master.service.repo.impl.AlertThresholdChannelRepositoryImpl
@@ -276,5 +277,91 @@ class NotificationChannelServiceTest :
             val viewer = createUser()
             assignGroup(viewer, "Viewer", "SERVER", server)
             shouldThrow<ForbiddenException> { service.listAttachable(viewer, ScopeType.SERVER, server) }
+        }
+
+        test("network scopes cover only servers in that network and disabled channels are excluded") {
+            val networkA = createNetwork("net-a")
+            val networkB = createNetwork("net-b")
+            val node = createNode()
+            val serverA = createServer(node, networkA)
+            val serverB = createServer(node, networkB)
+            val admin = createUser()
+            assignGroup(admin, "Server Admin")
+            val channelA = service.create(admin, createRequest(name = "net-a", scopes = listOf(scope(NotificationChannelScopeType.NETWORK, networkA))))
+            val channelB = service.create(admin, createRequest(name = "net-b", scopes = listOf(scope(NotificationChannelScopeType.NETWORK, networkB))))
+            val channelServer = service.create(
+                admin,
+                createRequest(name = "srv-a", scopes = listOf(scope(NotificationChannelScopeType.SERVER, serverA)))
+            )
+            service.update(admin, Uuid.parse(channelServer.id), UpdateNotificationChannelRequest(enabled = false))
+
+            service.listAttachable(admin, ScopeType.SERVER, serverA).map { it.id } shouldContainExactlyInAnyOrder listOf(channelA.id)
+            service.listAttachable(admin, ScopeType.SERVER, serverB).map { it.id } shouldContainExactlyInAnyOrder listOf(channelB.id)
+        }
+
+        test("updating a discord channel replaces the webhook URL secret and rejects clearing it") {
+            val network = createNetwork("net")
+            val admin = createUser()
+            assignGroup(admin, "Server Admin")
+            val created = service.create(
+                admin,
+                CreateNotificationChannelRequest(
+                    type = NotificationChannelType.DISCORD,
+                    name = "discord",
+                    secret = "https://discord.com/api/webhooks/1/old-token",
+                    scopes = listOf(scope(NotificationChannelScopeType.NETWORK, network))
+                )
+            )
+            val id = Uuid.parse(created.id)
+            val newSecret = "https://discord.com/api/webhooks/2/new-token"
+
+            val updated = service.update(admin, id, UpdateNotificationChannelRequest(secret = newSecret))
+            updated.url shouldBe "https://discord.com"
+            updated.hasSecret shouldBe true
+            val stored = channelRepository.findById(id)!!.secretEncrypted!!
+            EncryptedSettingValue.decrypt(cipher, stored) shouldBe newSecret
+
+            val kept = service.update(admin, id, UpdateNotificationChannelRequest(name = "renamed"))
+            kept.name shouldBe "renamed"
+            EncryptedSettingValue.decrypt(cipher, channelRepository.findById(id)!!.secretEncrypted!!) shouldBe newSecret
+
+            shouldThrow<UnprocessableException> {
+                service.update(admin, id, UpdateNotificationChannelRequest(clearSecret = true))
+            }
+        }
+
+        test("ntfy channels require a valid topic on create and update") {
+            val network = createNetwork("net")
+            val admin = createUser()
+            assignGroup(admin, "Server Admin")
+            shouldThrow<UnprocessableException> {
+                service.create(
+                    admin,
+                    CreateNotificationChannelRequest(
+                        type = NotificationChannelType.NTFY,
+                        name = "ntfy",
+                        config = NotificationChannelConfig(),
+                        scopes = listOf(scope(NotificationChannelScopeType.NETWORK, network))
+                    )
+                )
+            }
+            val created = service.create(
+                admin,
+                CreateNotificationChannelRequest(
+                    type = NotificationChannelType.NTFY,
+                    name = "ntfy",
+                    config = NotificationChannelConfig(topic = " ops "),
+                    scopes = listOf(scope(NotificationChannelScopeType.NETWORK, network))
+                )
+            )
+            created.url shouldBe "https://ntfy.sh"
+            created.config.topic shouldBe "ops"
+
+            val id = Uuid.parse(created.id)
+            shouldThrow<UnprocessableException> {
+                service.update(admin, id, UpdateNotificationChannelRequest(config = NotificationChannelConfig(topic = "bad topic")))
+            }
+            val updated = service.update(admin, id, UpdateNotificationChannelRequest(config = NotificationChannelConfig(topic = "alerts")))
+            updated.config.topic shouldBe "alerts"
         }
     })

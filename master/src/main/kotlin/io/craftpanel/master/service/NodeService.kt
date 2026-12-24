@@ -10,6 +10,7 @@ import io.craftpanel.proto.shutdownCommand
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import kotlin.time.Instant
 
 @Serializable
 data class NodeResponse(
@@ -152,10 +153,18 @@ class NodeService(
         }
     }
 
-    fun getNodeMetrics(id: kotlin.uuid.Uuid, limit: Int): NodeMetricsResponse {
+    fun getNodeMetrics(id: kotlin.uuid.Uuid, limit: Int): NodeMetricsResponse = getNodeMetrics(id, from = null, to = null, limit = limit)
+
+    fun getNodeMetrics(id: kotlin.uuid.Uuid, from: Instant, to: Instant): NodeMetricsResponse = getNodeMetrics(id, from = from, to = to, limit = 60)
+
+    private fun getNodeMetrics(id: kotlin.uuid.Uuid, from: Instant?, to: Instant?, limit: Int): NodeMetricsResponse {
         if (nodeRepository.findById(id) == null) throw NotFoundException("Node not found")
-        val metrics = nodeRepository.getMetrics(id, limit)
-            .reversed()
+        val metrics = if (from != null && to != null) {
+            nodeRepository.getMetricsByRange(id, from, to)
+        } else {
+            nodeRepository.getMetrics(id, limit)
+                .reversed()
+        }
         return NodeMetricsResponse(
             timestamps = metrics.map { it.recordedAt },
             cpuPercent = metrics.map { it.cpuPercent },

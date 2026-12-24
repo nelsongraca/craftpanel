@@ -8,8 +8,8 @@ import io.craftpanel.master.service.NodeService
 import io.craftpanel.master.service.PatchNodeRequest
 import io.craftpanel.master.service.RouterStatus
 import io.craftpanel.master.service.RouterStatusStore
-import io.craftpanel.proto.MasterMessage
 import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
+import io.craftpanel.proto.MasterMessage
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
@@ -26,6 +26,9 @@ import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class NodesRoutesTest :
@@ -45,10 +48,7 @@ class NodesRoutesTest :
 
         val repos = TestRepositories()
 
-        fun Route.configureNodesTest(
-            gateway: TestAgentGateway = TestAgentGateway(),
-            store: RouterStatusStore = RouterStatusStore()
-        ) {
+        fun Route.configureNodesTest(gateway: TestAgentGateway = TestAgentGateway(), store: RouterStatusStore = RouterStatusStore()) {
             nodesRoutes(NodeService(gateway, NodeRepositoryImpl(), repos.serverRepository, createTestNodeRegistrationService(), store))
         }
 
@@ -108,12 +108,10 @@ class NodesRoutesTest :
             }[Servers.id].let { Uuid.parse(it.toString()) }
         }
 
-        fun createNodeMetric(nodeId: Uuid, cpuPercent: Double = 42.0, ramUsedMb: Int = 2048) = transaction {
-            val now = Clock.System.now()
-                .toLocalDateTime(TimeZone.UTC)
+        fun createNodeMetric(nodeId: Uuid, cpuPercent: Double = 42.0, ramUsedMb: Int = 2048, at: Instant = Clock.System.now()) = transaction {
             NodeMetrics.insert {
                 it[NodeMetrics.nodeId] = nodeId
-                it[NodeMetrics.recordedAt] = now
+                it[NodeMetrics.recordedAt] = at.toLocalDateTime(TimeZone.UTC)
                 it[NodeMetrics.cpuPercent] = cpuPercent
                 it[NodeMetrics.ramUsedMb] = ramUsedMb
                 it[NodeMetrics.ramTotalMb] = 8192
@@ -676,6 +674,42 @@ class NodesRoutesTest :
                     .body<JsonObject>()
 
                 body["timestamps"]!!.jsonArray.size shouldBe 5
+            }
+        }
+
+        test("metrics from/to range returns only samples inside the window in ascending order") {
+            testApplication {
+                testApp { _ -> configureNodesTest() }
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+                val now = Clock.System.now()
+                createNodeMetric(nodeId, cpuPercent = 10.0, at = now.minus(3.hours))
+                createNodeMetric(nodeId, cpuPercent = 20.0, at = now.minus(2.hours))
+                createNodeMetric(nodeId, cpuPercent = 30.0, at = now.minus(30.minutes))
+                createNodeMetric(nodeId, cpuPercent = 40.0, at = now)
+                val client = jsonClient()
+
+                val from = now.minus(2.hours)
+                val body = client.get("/api/nodes/$nodeId/metrics?from=$from&to=$now") { bearerAuth(tokenFor(userId)) }
+                    .body<JsonObject>()
+
+                body["cpu_percent"]!!.jsonArray.map { it.jsonPrimitive.double } shouldBe listOf(20.0, 30.0, 40.0)
+            }
+        }
+
+        test("metrics range requires both from and to") {
+            testApplication {
+                testApp { _ -> configureNodesTest() }
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+                val client = jsonClient()
+
+                client.get("/api/nodes/$nodeId/metrics?from=2026-01-01T00:00:00Z") { bearerAuth(tokenFor(userId)) }
+                    .status shouldBe HttpStatusCode.BadRequest
+                client.get("/api/nodes/$nodeId/metrics?from=not-a-date&to=2026-01-01T00:00:00Z") { bearerAuth(tokenFor(userId)) }
+                    .status shouldBe HttpStatusCode.BadRequest
             }
         }
     })

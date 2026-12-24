@@ -2,7 +2,8 @@ package io.craftpanel.master.service
 
 import io.craftpanel.master.auth.AlertAccessResolver
 import io.craftpanel.master.auth.ScopeType
-import io.craftpanel.master.notifications.NotificationChannelScopeType
+import io.craftpanel.master.notifications.ChannelTarget
+import io.craftpanel.master.notifications.NotificationChannelScopeMatcher
 import io.craftpanel.master.notifications.NotificationChannelType
 import io.craftpanel.master.service.repo.*
 import io.craftpanel.master.service.repo.impl.*
@@ -221,24 +222,16 @@ class AlertService(
         if (channelIds.isEmpty()) return
         val channels = channelRepository.findByIds(channelIds)
         if (channels.size != channelIds.size) throw UnprocessableException("One or more notification channels do not exist")
-        val networkId = if (scopeType == ScopeType.SERVER) serverRepository.findById(scopeId)?.networkId else null
+        val target = when (scopeType) {
+            ScopeType.SERVER -> ChannelTarget.Server(scopeId, serverRepository.findById(scopeId)?.networkId)
+            ScopeType.NODE -> ChannelTarget.Node(scopeId)
+            else -> null
+        }
         for (channel in channels) {
             if (!channel.enabled) throw UnprocessableException("Channel '${channel.name}' is disabled")
-            val matches = when (scopeType) {
-                ScopeType.SERVER -> channel.scopes.any {
-                    it.type == NotificationChannelScopeType.ALL_SERVERS ||
-                        (it.type == NotificationChannelScopeType.NETWORK && it.id != null && it.id == networkId) ||
-                        (it.type == NotificationChannelScopeType.SERVER && it.id == scopeId)
-                }
-
-                ScopeType.NODE -> channel.scopes.any {
-                    it.type == NotificationChannelScopeType.ALL_NODES ||
-                        (it.type == NotificationChannelScopeType.NODE && it.id == scopeId)
-                }
-
-                else -> false
+            if (target == null || !NotificationChannelScopeMatcher.covers(channel.scopes, target)) {
+                throw UnprocessableException("Channel '${channel.name}' cannot be attached to this scope")
             }
-            if (!matches) throw UnprocessableException("Channel '${channel.name}' cannot be attached to this scope")
         }
     }
 

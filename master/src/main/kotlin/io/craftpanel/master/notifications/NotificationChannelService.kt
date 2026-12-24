@@ -4,6 +4,9 @@ import io.craftpanel.master.auth.AlertAccessResolver
 import io.craftpanel.master.auth.NotificationChannelAccessResolver
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.crypto.SecretCipher
+import io.craftpanel.master.notifications.providers.ChannelInput
+import io.craftpanel.master.notifications.providers.ChannelProviders
+import io.craftpanel.master.notifications.providers.SecretDirective
 import io.craftpanel.master.service.ConflictException
 import io.craftpanel.master.service.EncryptedSettingValue
 import io.craftpanel.master.service.ForbiddenException
@@ -15,7 +18,6 @@ import io.craftpanel.master.service.repo.NotificationChannelRepository
 import io.craftpanel.master.service.repo.ServerRepository
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import java.net.URI
 import kotlin.uuid.Uuid
 
 @Serializable
@@ -93,7 +95,8 @@ class NotificationChannelService(
     private val serverRepository: ServerRepository,
     private val nodeRepository: NodeRepository,
     private val cipher: SecretCipher,
-    private val router: ThresholdChannelRouter
+    private val router: ThresholdChannelRouter,
+    private val providers: ChannelProviders = ChannelProviders()
 ) {
 
     fun listManageable(userId: Uuid): List<NotificationChannelResponse> {
@@ -151,14 +154,16 @@ class NotificationChannelService(
         if (channelRepository.listAll().any { it.name.equals(name, ignoreCase = true) }) {
             throw ConflictException("A channel named '$name' already exists")
         }
-        val config = normalizeConfig(req.type, req.config)
-        val resolved = resolveProvider(req.type, req.url, req.secret)
+        val prepared = providers.providerFor(req.type).prepare(
+            existing = null,
+            input = ChannelInput(url = req.url, secret = req.secret, config = req.config)
+        )
         return channelRepository.create(
             type = req.type,
             name = name,
-            url = resolved.first,
-            secretEncrypted = resolved.second,
-            config = config,
+            url = prepared.url,
+            secretEncrypted = applySecret(prepared.secret, existingEncrypted = null),
+            config = prepared.config,
             enabled = true,
             scopes = scopes
         )
@@ -176,33 +181,22 @@ class NotificationChannelService(
         }
         val scopes = req.scopes?.let { validateScopes(access, it) } ?: existing.scopes
 
-        var url = if (existing.type == NotificationChannelType.DISCORD || existing.type == NotificationChannelType.SLACK) {
-            existing.url
-        } else {
-            req.url?.let(::validateUrl) ?: existing.url
-        }
-        var secretEncrypted = if (req.clearSecret) null else existing.secretEncrypted
-        if (!req.secret.isNullOrBlank()) {
-            secretEncrypted = when (existing.type) {
-                NotificationChannelType.DISCORD, NotificationChannelType.SLACK -> {
-                    url = webhookUrl(req.secret)
-                    encryptSecret(req.secret)
-                }
-
-                else -> encryptSecret(req.secret)
-            }
-        }
-        if ((existing.type == NotificationChannelType.DISCORD || existing.type == NotificationChannelType.SLACK) && secretEncrypted == null) {
-            throw UnprocessableException("Webhook URL is required")
-        }
-        val config = normalizeConfig(existing.type, req.config ?: existing.config)
+        val prepared = providers.providerFor(existing.type).prepare(
+            existing = existing,
+            input = ChannelInput(
+                url = req.url,
+                secret = req.secret,
+                clearSecret = req.clearSecret,
+                config = req.config ?: existing.config
+            )
+        )
 
         return channelRepository.update(
             id = channelId,
             name = name,
-            url = url,
-            secretEncrypted = secretEncrypted,
-            config = config,
+            url = prepared.url,
+            secretEncrypted = applySecret(prepared.secret, existingEncrypted = existing.secretEncrypted),
+            config = prepared.config,
             enabled = req.enabled ?: existing.enabled,
             scopes = scopes
         )
@@ -275,38 +269,10 @@ class NotificationChannelService(
         return scopes
     }
 
-    private fun normalizeConfig(type: NotificationChannelType, config: NotificationChannelConfig): NotificationChannelConfig = if (type == NotificationChannelType.NTFY) {
-        config.copy(topic = normalizeTopic(config.topic ?: throw UnprocessableException("ntfy topic is required")))
-    } else {
-        config
-    }
-
-    private fun resolveProvider(type: NotificationChannelType, url: String?, secret: String?): Pair<String, String?> = when (type) {
-        NotificationChannelType.DISCORD, NotificationChannelType.SLACK -> {
-            val fullUrl = requireSecret(secret, "Webhook URL")
-            webhookUrl(fullUrl) to encryptSecret(fullUrl)
-        }
-
-        NotificationChannelType.GOTIFY -> {
-            validateUrl(url ?: throw UnprocessableException("Gotify server URL is required")) to encryptOptional(secret)
-        }
-
-        NotificationChannelType.NTFY -> {
-            validateUrl(url?.takeIf { it.isNotBlank() } ?: "https://ntfy.sh") to encryptOptional(secret)
-        }
-
-        NotificationChannelType.GENERIC -> {
-            validateUrl(url ?: throw UnprocessableException("Webhook URL is required")) to encryptOptional(secret)
-        }
-    }
-
-    private fun normalizeTopic(raw: String): String {
-        val topic = raw.trim()
-        if (topic.isEmpty()) throw UnprocessableException("ntfy topic is required")
-        if (!topic.matches(Regex("[A-Za-z0-9_-]{1,64}"))) {
-            throw UnprocessableException("ntfy topic may contain only letters, digits, '-' and '_' (max 64 characters)")
-        }
-        return topic
+    private fun applySecret(directive: SecretDirective, existingEncrypted: String?): String? = when (directive) {
+        SecretDirective.KeepExisting -> existingEncrypted
+        SecretDirective.Clear -> null
+        is SecretDirective.Set -> encryptSecret(directive.plaintext)
     }
 
     private fun normalizeName(raw: String): String {
@@ -316,36 +282,7 @@ class NotificationChannelService(
         return name
     }
 
-    private fun requireSecret(value: String?, label: String): String {
-        if (value.isNullOrBlank()) throw UnprocessableException("$label is required")
-        return value.trim()
-    }
-
-    private fun encryptOptional(secret: String?): String? = secret?.takeIf { it.isNotBlank() }?.let(::encryptSecret)
-
     private fun encryptSecret(secret: String): String = EncryptedSettingValue.encrypt(cipher, secret)
-
-    /** Validates an absolute http(s) URL; self-hosted targets on a LAN are deliberately allowed. */
-    fun validateUrl(raw: String): String {
-        val value = raw.trim()
-        if (value.isEmpty()) throw UnprocessableException("URL is required")
-        if (value.length > 1024) throw UnprocessableException("URL must be at most 1024 characters")
-        val uri = runCatching { URI(value) }.getOrNull() ?: throw UnprocessableException("Invalid URL")
-        if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank()) {
-            throw UnprocessableException("URL must be an absolute http(s) URL")
-        }
-        if (!uri.userInfo.isNullOrBlank()) {
-            throw UnprocessableException("URL must not contain credentials; use the secret field instead")
-        }
-        return value
-    }
-
-    /** Discord/Slack webhook URLs carry the token, so only the origin is stored/returned in clear. */
-    private fun webhookUrl(raw: String): String {
-        val value = validateUrl(raw)
-        val uri = URI(value)
-        return "${uri.scheme}://${uri.host}"
-    }
 
     private fun NotificationChannelRow.toResponse(access: NotificationChannelAccessResolver.ChannelAccess): NotificationChannelResponse {
         val networkIds = scopes.mapNotNull { if (it.type == NotificationChannelScopeType.NETWORK) it.id else null }

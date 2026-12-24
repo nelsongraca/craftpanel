@@ -94,6 +94,29 @@ setInterval(30s) + cleanup}` dance duplicated across all six list pages
   hook supersedes that intent with a narrower, single-resource interface.
 - See candidate 4, `improve-codebase-architecture` review 2026-07-05.
 
+### Shared MetricsTab (frontend)
+
+The one resource-history surface for nodes and server containers, replacing the two drifted copies
+in `app/(app)/nodes/[id]/page.tsx` and `app/(app)/servers/[id]/metrics-tab.tsx`. Lives in
+`frontend/components/metrics/metrics-tab.tsx`.
+
+- Owns the `1h`/`6h`/`24h` range state, window computation (`metricsWindow(range)` → `{fromIso,
+  toIso, fromMs, toMs}`), historical load on mount and range change with cancellation, loading
+  skeleton, empty state, point buffer, live WS append (trimmed to the selected range cutoff, no
+  360-point truncation of fetched history), and chart rendering/primitives.
+- Interface: `loadRange(window): Promise<P[]>`, `live: {event, map(payload) → P | null}`, and
+  `charts: MetricChartSpec<P>[]` (series keys/labels/colours, value/axis formatters, optional
+  reference line, optional point filter / hide-when-empty).
+- Page adapters stay thin and own only their SDK loader, WS payload mapping, and chart list:
+  `servers/[id]/metrics-tab.tsx` (server range endpoint + `server.metrics`, CPU/RAM/JVM
+  Heap/Network/Block) and `nodes/[id]/metrics-tab.tsx` (node range endpoint + `node.metrics`,
+  CPU/RAM/Disk/Network).
+- Node range history is backed by `GET /api/nodes/{id}/metrics` accepting optional ISO-8601
+  `from`/`to` (both-or-neither; legacy `limit` path kept when omitted).
+- Tested at the shared interface (`components/metrics/__tests__/metrics-tab.test.tsx`) plus
+  per-adapter tests for SDK query/mapping and range refetch.
+- See candidate 3, `improve-codebase-architecture` review 2026-12-24.
+
 ### Entity action hooks (frontend)
 The one owner per entity of the action policy + execution: `useServerActions`
 (`frontend/components/servers/server-actions.tsx`) and `useNodeActions`
@@ -504,6 +527,50 @@ private methods (`evaluateNodeAlerts`/`evaluateServerAlerts`) trapped inside
 - Tested via `FakeAlertRepository` + fixed clock (`AlertEvaluatorTest`) —
   previously untestable without spinning the event bus.
 - See candidate 1, `improve-codebase-architecture` review 2026-07-11.
+
+### NotificationChannelScopeMatcher (master)
+
+The one rule for "do this channel's ownership scopes cover this alert target?" — shared by
+threshold attachment validation (`AlertService.validateChannels`) and attachable-channel listing
+(`NotificationChannelRepositoryImpl.listEnabledAttachable`), replacing the duplicated service
+predicate and hand-written SQL scope conditions.
+
+- `ChannelTarget` sealed target: `Server(serverId, networkId?)` or `Node(nodeId)`.
+- `NotificationChannelScopeMatcher.covers(scopes, target)`:
+  - server: `ALL_SERVERS`, `NETWORK` matching a non-null `networkId`, or `SERVER` matching `serverId`;
+  - node: `ALL_NODES` or `NODE` matching `nodeId`.
+- `listEnabledAttachable` loads enabled channels with their scopes and filters through the matcher
+  (name order preserved); `AlertService` builds the target from the threshold scope (server's
+  network fetched for server targets).
+- Authorization (`NotificationChannelAccessResolver.canUseScope`) stays separate: it checks a
+  user's grant over a scope entry, not channel-to-target coverage.
+- Tested pure (`NotificationChannelScopeMatcherTest`) plus service attachable/attachment coverage.
+- See candidate 5, `improve-codebase-architecture` review 2026-12-24.
+
+### ChannelProvider seam (master)
+
+One adapter per `NotificationChannelType` under `master/notifications/providers/`, selected through
+`ChannelProviders`. Replaces the type branches scattered across `NotificationChannelService`,
+`NotificationChannelSender` and `ChannelPayloads`.
+
+- `ChannelProvider` owns the full per-provider rule set:
+  - `prepare(existing, ChannelInput): PreparedChannel` — create/update validation, stored URL form
+    (Discord/Slack store only the webhook origin), config normalization (ntfy topic), and a
+    `SecretDirective` (`KeepExisting` / `Clear` / `Set(plaintext)`).
+  - `resolve(channel, decryptedSecret): ResolvedChannelResult` — effective target URL and
+    readiness checks (ntfy topic, Discord/Slack decrypted webhook URL with legacy URL fallback).
+  - `buildRequest(channel, notification, json): HttpNotificationRequest` — provider payload and
+    headers (generic HMAC, Discord/Slack embeds/text, Gotify `/message` + `X-Gotify-Key`, ntfy
+    topic path + headers).
+- `NotificationChannelService` keeps auth/scopes/names/encryption/CRUD and applies the secret
+  directive via `EncryptedSettingValue`; `NotificationChannelSender` keeps decryption, HTTP
+  retries/timeouts and delivery outcomes.
+- `ChannelPayloads` remains a thin facade over the registry for existing callers/tests.
+- Adapters: `GenericChannelProvider`, `DiscordChannelProvider`, `SlackChannelProvider`,
+  `GotifyChannelProvider`, `NtfyChannelProvider`; shared validation/formatting helpers in
+  `ChannelSupport`; Discord/Slack share `WebhookChannelProvider`.
+- Tested at the provider interface (`ChannelProviderTest`) plus the existing sender/service tests.
+- See candidate 4, `improve-codebase-architecture` review 2026-12-24.
 
 ### ContainerManager deepening (agent)
 

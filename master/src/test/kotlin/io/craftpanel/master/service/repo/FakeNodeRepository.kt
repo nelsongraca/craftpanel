@@ -129,7 +129,18 @@ class FakeNodeRepository : NodeRepository {
 
     override fun getMetrics(nodeId: Uuid, limit: Int): List<NodeMetricsRow> = metrics.filter { it.nodeId == nodeId }
         .take(limit)
-        .map { NodeMetricsRow(Uuid.random(), it.nodeId, it.recordedAt, it.cpuPercent, it.ramUsedMb, it.ramTotalMb, it.netInBytes, it.netOutBytes, it.diskUsedBytes, it.diskTotalBytes) }
+        .map { it.toRow() }
+
+    override fun getMetricsByRange(nodeId: Uuid, from: kotlin.time.Instant, to: kotlin.time.Instant): List<NodeMetricsRow> = metrics
+        .filter { it.nodeId == nodeId }
+        .filter { parseUtcInstant(it.recordedAt)?.let { t -> t >= from && t <= to } ?: false }
+        .sortedBy { it.recordedAt }
+        .map { it.toRow() }
+
+    private fun MutableNodeMetrics.toRow() = NodeMetricsRow(
+        Uuid.random(), nodeId, recordedAt, cpuPercent, ramUsedMb, ramTotalMb,
+        netInBytes, netOutBytes, diskUsedBytes, diskTotalBytes
+    )
 
     override fun deleteMetricsOlderThan(cutoff: kotlin.time.Instant): Int {
         val before = metrics.size

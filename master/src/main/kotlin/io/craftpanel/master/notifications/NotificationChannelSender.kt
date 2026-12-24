@@ -2,6 +2,8 @@ package io.craftpanel.master.notifications
 
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.crypto.SecretCipher
+import io.craftpanel.master.notifications.providers.ChannelProviders
+import io.craftpanel.master.notifications.providers.ResolvedChannelResult
 import io.craftpanel.master.service.EncryptedSettingValue
 import io.ktor.client.*
 import io.ktor.client.request.*
@@ -21,7 +23,13 @@ import kotlin.uuid.Uuid
  * 5xx) with linear backoff, honouring a bounded `Retry-After`. Secrets are decrypted per send and
  * never logged.
  */
-class NotificationChannelSender(private val cipher: SecretCipher, private val json: Json, private val httpClient: HttpClient, private val retryDelaysMs: List<Long> = listOf(1_000, 4_000)) {
+class NotificationChannelSender(
+    private val cipher: SecretCipher,
+    private val json: Json,
+    private val httpClient: HttpClient,
+    private val retryDelaysMs: List<Long> = listOf(1_000, 4_000),
+    private val providers: ChannelProviders = ChannelProviders()
+) {
 
     private val log = LoggerFactory.getLogger(NotificationChannelSender::class.java)
 
@@ -29,27 +37,12 @@ class NotificationChannelSender(private val cipher: SecretCipher, private val js
         val secret = channel.secretEncrypted?.let {
             runCatching { EncryptedSettingValue.decrypt(cipher, it) }.getOrNull()
         }
-        if (channel.type == NotificationChannelType.NTFY && channel.config.topic.isNullOrBlank()) {
-            return@withContext DeliveryOutcome.Failure("ntfy topic is not configured", retryable = false)
+        val provider = providers.providerFor(channel.type)
+        val resolved = when (val result = provider.resolve(channel, secret)) {
+            is ResolvedChannelResult.Unusable -> return@withContext DeliveryOutcome.Failure(result.message, retryable = false)
+            is ResolvedChannelResult.Ready -> result.channel
         }
-        val effectiveUrl = when (channel.type) {
-            // The Discord/Slack webhook URL itself is the credential, so it is stored encrypted.
-            NotificationChannelType.DISCORD, NotificationChannelType.SLACK -> secret?.takeIf { it.isNotBlank() } ?: channel.url
-
-            else -> channel.url
-        }
-        if (effectiveUrl.isBlank()) {
-            return@withContext DeliveryOutcome.Failure("Channel URL is not configured", retryable = false)
-        }
-        val resolved = ResolvedChannel(
-            id = channel.id,
-            type = channel.type,
-            name = channel.name,
-            url = effectiveUrl,
-            secret = secret,
-            config = channel.config
-        )
-        execute(channel, ChannelPayloads.build(resolved, notification, json))
+        execute(channel, provider.buildRequest(resolved, notification, json))
     }
 
     suspend fun test(channel: NotificationChannelRow): DeliveryOutcome {
