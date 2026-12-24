@@ -89,6 +89,7 @@ class MigrationService(
     private val dnsProvider: (() -> DnsProvider?)? = null,
     private val scope: CoroutineScope,
     private val lifecycle: ContainerLifecycle,
+    private val specSync: ServerSpecSync,
     private val serverHostnames: ServerHostnames,
     private val containerNamePrefix: String = ContainerNames.DEFAULT_PREFIX
 ) {
@@ -230,6 +231,7 @@ class MigrationService(
             gateway = gateway,
             dnsProvider = dnsProvider,
             lifecycle = lifecycle,
+            specSync = specSync,
             serverHostnames = serverHostnames,
             scope = scope,
             eventFlow = eventFlow

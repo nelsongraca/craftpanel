@@ -82,21 +82,12 @@ class ServersRoutesTest :
             val serverRepository = repos.serverRepository
             val networkRepository = NetworkRepositoryImpl()
             val settingsRepository = SettingsRepositoryImpl()
-            val modService = ModService(modRepository = repos.modRepository, serverRepository = serverRepository)
             val nodeRepository = NodeRepositoryImpl()
             val serverHostnames = ServerHostnames(
                 settingsProvider = SettingsProvider(settingsRepository),
                 serverRepository = serverRepository
             )
-            val lifecycle = ContainerLifecycle(
-                gateway = gateway,
-                modService = modService,
-                serverIntent = ServerIntent(serverRepository),
-                envVarsRepository = repos.envVarsRepository,
-                extraPortRepository = repos.extraPortRepository,
-                serverHostnames = serverHostnames
-            )
-            val specSync = ServerSpecSync(lifecycle, serverRepository)
+            val specSync = testServerSpecSync(repos, gateway)
             val proxyPatchWriter = ProxyPatchWriter(
                 patchService = ProxyConfigPatchService(repos.proxyBackendRepository, serverRepository),
                 writeFile = { _, _, _ -> }
@@ -111,7 +102,6 @@ class ServersRoutesTest :
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             )
             val lifecycleService = ServerLifecycleService(
-                lifecycle = lifecycle,
                 serverRepository = serverRepository,
                 serverIntent = ServerIntent(serverRepository),
                 proxyPatchWriter = proxyPatchWriter,

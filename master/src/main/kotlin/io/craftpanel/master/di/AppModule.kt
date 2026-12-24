@@ -247,15 +247,23 @@ val appModule = module {
         ProxyPatchWriter(patchService = get(), writeFile = dataServiceProxy::writeFile)
     }
     single {
+        ContainerLifecycle(
+            gateway = get<AgentGateway>(),
+            serverIntent = get(),
+            specSync = get(),
+            containerNamePrefix = get(named("containerPrefix"))
+        )
+    }
+    single {
         val settingsProvider = get<SettingsProvider>()
         val budgetProvider: () -> Pair<Int, Long> = {
             val s = settingsProvider.current()
             s.restartMaxAttempts to s.restartWindowSeconds
         }
-        ContainerLifecycle(
+        ServerSpecSync(
             gateway = get<AgentGateway>(),
             modService = get(),
-            serverIntent = get(),
+            serverRepository = get(),
             envVarsRepository = get(),
             extraPortRepository = get(),
             serverHostnames = get(),
@@ -265,10 +273,8 @@ val appModule = module {
             jvmMetricsPollIntervalProvider = { settingsProvider.current().jvmMetricsPollIntervalSeconds }
         )
     }
-    single { ServerSpecSync(lifecycle = get(), serverRepository = get()) }
     single {
         ServerLifecycleService(
-            lifecycle = get(),
             serverRepository = get(),
             serverIntent = get(),
             proxyPatchWriter = get(),
@@ -328,7 +334,7 @@ val appModule = module {
         )
     }
     single { BackupService(get<AgentGateway>(), get(), get(), get(), get(named("containerPrefix"))) }
-    single { DesiredStateSyncService(lifecycle = get(), serverRepository = get(), serverIntent = get(), specSync = get()) }
+    single { DesiredStateSyncService(serverRepository = get(), serverIntent = get(), specSync = get()) }
     single {
         SecretCipher(
             java.util.Base64.getDecoder()
@@ -374,6 +380,7 @@ val appModule = module {
             dnsProvider = { get<DnsProviderResolver>().current() },
             scope = get(named("appScope")),
             lifecycle = get(),
+            specSync = get(),
             serverHostnames = get(),
             containerNamePrefix = get(named("containerPrefix"))
         )

@@ -115,14 +115,8 @@ class UpdateNodeAssignmentStepTest :
                 nodeRepository = NodeRepositoryImpl(),
                 gateway = TestAgentGateway(),
                 dnsProvider = null,
-                lifecycle = ContainerLifecycle(
-                    gateway = TestAgentGateway(),
-                    modService = ModService(modRepository = repos.modRepository, serverRepository = repos.serverRepository),
-                    serverIntent = ServerIntent(repos.serverRepository),
-                    envVarsRepository = repos.envVarsRepository,
-                    extraPortRepository = repos.extraPortRepository,
-                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository)
-                ),
+                lifecycle = testContainerLifecycle(repos, TestAgentGateway()),
+                specSync = testServerSpecSync(repos, TestAgentGateway()),
                 serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
                 scope = TestScope(),
                 eventFlow = null

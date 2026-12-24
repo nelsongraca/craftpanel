@@ -15,7 +15,6 @@ import kotlin.uuid.Uuid
  * is ever written to the DB; those are derived at read time by [io.craftpanel.master.domain.synthesizeStatus].
  */
 class ServerLifecycleService(
-    private val lifecycle: ContainerLifecycle,
     private val serverRepository: ServerRepository,
     private val serverIntent: ServerIntent,
     private val proxyPatchWriter: ProxyPatchWriter,
@@ -47,9 +46,7 @@ class ServerLifecycleService(
         serverIntent.withIntent(id, DesiredStatus.RUNNING) {
             // The envelope carries the current spec; a successful send restores delivery so a later
             // STARTING can clear the pending-restart marker.
-            val ok = lifecycle.sendDesiredState(serverRow, DesiredStatus.RUNNING, forceRestart = forceRestart)
-            specSync.markDelivered(id, ok)
-            ok
+            specSync.sendDesiredState(serverRow, DesiredStatus.RUNNING, forceRestart = forceRestart)
         }
     }
 
@@ -64,9 +61,7 @@ class ServerLifecycleService(
         ensureProxySecret(serverRow)
         proxyPatchWriter.write(serverRow)
         serverIntent.withIntent(id, DesiredStatus.RUNNING) {
-            val ok = lifecycle.sendDesiredState(serverRow, DesiredStatus.RUNNING, forceRestart = true)
-            specSync.markDelivered(id, ok)
-            ok
+            specSync.sendDesiredState(serverRow, DesiredStatus.RUNNING, forceRestart = true)
         }
     }
 
@@ -85,7 +80,7 @@ class ServerLifecycleService(
             throw ConflictException("Server is already stopped")
         }
         serverIntent.withIntent(id, DesiredStatus.STOPPED) {
-            lifecycle.sendDesiredState(serverRow, DesiredStatus.STOPPED, force = force)
+            specSync.sendDesiredState(serverRow, DesiredStatus.STOPPED, force = force)
         }
     }
 }

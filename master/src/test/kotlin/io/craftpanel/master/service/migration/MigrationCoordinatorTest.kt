@@ -120,14 +120,8 @@ class MigrationCoordinatorTest :
                 nodeRepository = NodeRepositoryImpl(),
                 gateway = gateway,
                 dnsProvider = null,
-                lifecycle = ContainerLifecycle(
-                    gateway = gateway,
-                    modService = ModService(modRepository = repos.modRepository, serverRepository = repos.serverRepository),
-                    serverIntent = ServerIntent(repos.serverRepository),
-                    envVarsRepository = repos.envVarsRepository,
-                    extraPortRepository = repos.extraPortRepository,
-                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository)
-                ),
+                lifecycle = testContainerLifecycle(repos, gateway),
+                specSync = testServerSpecSync(repos, gateway),
                 serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
                 scope = TestScope(),
                 eventFlow = MutableSharedFlow()
@@ -309,9 +303,12 @@ class MigrationCoordinatorTest :
 
         // ── source crash-restart guard during live sync ────────────────────────
 
-        test("guardSource sends a no_restart RUNNING envelope to the source node") {
+        test("guardSource sends a no_restart RUNNING envelope and records delivery") {
             val gateway = coord.gateway as TestAgentGateway
             val runningPlan = plan.copy(serverRow = plan.serverRow.copy(status = "HEALTHY"))
+            transaction {
+                Servers.update({ Servers.id eq runningPlan.serverId }) { it[Servers.specDelivered] = false }
+            }
             coord.guardSource(runningPlan)
 
             gateway.sent.size shouldBe 1
@@ -320,6 +317,9 @@ class MigrationCoordinatorTest :
             gateway.sent[0].second.serverDesiredState.desired shouldBe ServerDesiredState.Desired.RUNNING
             gateway.sent[0].second.serverDesiredState.noRestart shouldBe true
             runningPlan.sourceGuarded shouldBe true
+            transaction {
+                Servers.selectAll().where { Servers.id eq runningPlan.serverId }.first()[Servers.specDelivered]
+            } shouldBe true
         }
 
         test("guardSource is skipped for a stopped source (no envelope, no guard)") {

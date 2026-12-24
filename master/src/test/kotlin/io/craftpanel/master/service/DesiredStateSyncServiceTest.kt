@@ -6,11 +6,15 @@ import io.craftpanel.master.TestRepositories
 import io.craftpanel.master.database.schema.Nodes
 import io.craftpanel.master.database.schema.Servers
 import io.craftpanel.master.service.repo.impl.SettingsRepositoryImpl
+import io.craftpanel.master.testServerSpecSync
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.test.runTest
+import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
 import kotlin.uuid.Uuid
 
 class DesiredStateSyncServiceTest :
@@ -19,22 +23,11 @@ class DesiredStateSyncServiceTest :
         lateinit var gateway: TestAgentGateway
         lateinit var nodeId: Uuid
 
-        fun service(): DesiredStateSyncService {
-            val lifecycle = ContainerLifecycle(
-                gateway = gateway,
-                modService = ModService(modRepository = repos.modRepository, serverRepository = repos.serverRepository),
-                serverIntent = ServerIntent(repos.serverRepository),
-                envVarsRepository = repos.envVarsRepository,
-                extraPortRepository = repos.extraPortRepository,
-                serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository)
-            )
-            return DesiredStateSyncService(
-                lifecycle = lifecycle,
-                serverRepository = repos.serverRepository,
-                serverIntent = ServerIntent(repos.serverRepository),
-                specSync = ServerSpecSync(lifecycle, repos.serverRepository)
-            )
-        }
+        fun service(): DesiredStateSyncService = DesiredStateSyncService(
+            serverRepository = repos.serverRepository,
+            serverIntent = ServerIntent(repos.serverRepository),
+            specSync = testServerSpecSync(repos, gateway)
+        )
 
         fun createNode(): Uuid = transaction {
             Nodes.insert {
@@ -158,6 +151,30 @@ class DesiredStateSyncServiceTest :
                 createServer(nodeId, "RUNNING")
                 service().pushAllForNode(nodeId.toString())
                 gateway.sent.size shouldBe 1
+            }
+        }
+
+        test("pushAllForNode records spec delivery on success") {
+            runTest {
+                val id = createServer(nodeId, "RUNNING")
+                transaction {
+                    Servers.update({ Servers.id eq id }) { it[Servers.specDelivered] = false }
+                }
+                service().pushAllForNode(nodeId.toString())
+                transaction {
+                    Servers.selectAll().where { Servers.id eq id }.first()[Servers.specDelivered]
+                } shouldBe true
+            }
+        }
+
+        test("pushAllForNode records non-delivery when the agent is disconnected") {
+            runTest {
+                gateway = TestAgentGateway(sendResult = false)
+                val id = createServer(nodeId, "RUNNING")
+                service().pushAllForNode(nodeId.toString())
+                transaction {
+                    Servers.selectAll().where { Servers.id eq id }.first()[Servers.specDelivered]
+                } shouldBe false
             }
         }
     })

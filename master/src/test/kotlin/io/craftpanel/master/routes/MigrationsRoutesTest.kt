@@ -55,14 +55,8 @@ class MigrationsRoutesTest :
             gateway = noopGateway,
             dnsProvider = null,
             scope = testScope,
-            lifecycle = ContainerLifecycle(
-                gateway = TestAgentGateway(),
-                modService = ModService(modRepository = repos.modRepository, serverRepository = repos.serverRepository),
-                serverIntent = ServerIntent(repos.serverRepository),
-                envVarsRepository = repos.envVarsRepository,
-                extraPortRepository = repos.extraPortRepository,
-                serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
-            ),
+            lifecycle = testContainerLifecycle(repos, TestAgentGateway()),
+            specSync = testServerSpecSync(repos, TestAgentGateway()),
             serverHostnames = ServerHostnames(
                 settingsProvider = SettingsProvider(SettingsRepositoryImpl()),
                 serverRepository = repos.serverRepository

@@ -114,14 +114,8 @@ class MigrationRunnerTest :
                 nodeRepository = NodeRepositoryImpl(),
                 gateway = TestAgentGateway(agentEvents = MutableSharedFlow()),
                 dnsProvider = null,
-                lifecycle = ContainerLifecycle(
-                    gateway = TestAgentGateway(),
-                    modService = ModService(modRepository = repos.modRepository, serverRepository = repos.serverRepository),
-                    serverIntent = ServerIntent(repos.serverRepository),
-                    envVarsRepository = repos.envVarsRepository,
-                    extraPortRepository = repos.extraPortRepository,
-                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository)
-                ),
+                lifecycle = testContainerLifecycle(repos, TestAgentGateway()),
+                specSync = testServerSpecSync(repos, TestAgentGateway()),
                 serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
                 scope = TestScope(),
                 eventFlow = MutableSharedFlow()
@@ -248,6 +242,7 @@ class MigrationRunnerTest :
                     gateway = coord.gateway,
                     dnsProvider = null,
                     lifecycle = coord.lifecycle,
+                    specSync = coord.specSync,
                     serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), coord.serverRepository),
                     scope = coord.scope,
                     eventFlow = null

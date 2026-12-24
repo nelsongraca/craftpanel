@@ -199,22 +199,35 @@ draft/saved/dirty/save/error state in each section. Lives in
 
 ### ContainerLifecycle (master)
 
-`ContainerLifecycle` replaces `ServerLifecycle`. Single class owning the full
-container command sequence with status-gated awaiting.
+Lifecycle-only module: `start(server, nodeId)`, `stop(server, nodeId)`, `remove(server, nodeId,
+force)` — each sends master's desired-state intent through `ServerSpecSync` (or the remove command)
+then suspends until the agent emits the expected `AgentEvent.ServerStatusEvent`, throwing
+`ContainerLifecycleException` on UNHEALTHY or timeout. Spec building and envelope sending are not
+here — see `ServerSpecSync`.
 
-- Public compound ops: `start(server, pull, hostname?)` and `recreate(server, hostname?)`.
-- Public primitives (used by `MigrationService` for cross-node relocation):
-  `stop(server, nodeId)`, `remove(server, nodeId)`, `create(server, nodeId)`,
-  `sendStart(server, nodeId)` — each sends the gRPC command then suspends until
-  the agent emits the expected `AgentEvent.ServerStatusEvent` or throws
-  `ContainerLifecycleException` on UNHEALTHY or timeout.
-- Per-step timeouts on constructor: `createTimeout=10m`, `stopTimeout=45s`,
-  `startTimeout=30s`, `removeTimeout=10s`.
 - `awaitStatus` uses `coroutineScope {}` — no stored scope.
-- `PullImageCommand` deleted from proto — `createContainer` on agent already
-  pulls the image atomically; separate pull command was redundant.
-- Depends on C1 (`agentEvents: SharedFlow<AgentEvent>`).
+- `removeContainerMessage` is the companion removal-command builder used by delete too.
+- Per-step timeouts: `stopTimeout=45s`, `startTimeout=30s`, `removeTimeout=10s`.
 - See plan `plans/c2-container-lifecycle.md`.
+
+### ServerSpecSync (master)
+
+The one owner of a server's runtime spec, desired-state delivery, and the pending-restart marker.
+
+- `buildStartSpec(server)` builds the full `StartContainerCommand` (env vars, image, ports, mounts,
+  routing labels, JVM policy) — the only builder used by every start path and spec comparison.
+- `sendDesiredState(server, desired, nodeId = server.nodeId, force, forceRestart, noRestart)`
+  builds and sends the `ServerDesiredState` envelope and records `spec_delivered = ok` in the same
+  call. Every send (start/stop/restart, boot/reconnect push, migration guard/unfreeze, proxy
+  restart) records delivery; callers never call `markDelivered`.
+- `reconcile(serverId) { mutate }` — compares spec before/after; on change while RUNNING it
+  re-pushes the refreshed spec (recording delivery) and sets `restart_pending`; on a STOPPED
+  server it sets `restart_pending` and `spec_delivered=true` without a push. `restartRequired` is
+  the marker-only sibling for file-only changes and leaves delivery untouched.
+- Every spec-feeding write crosses `reconcile`, including `EnvVarsService.updateStopCommand`
+  (previously a bypass that never re-pushed the stop command).
+- `NodeObserver` only clears `restart_pending` on a STARTING report when `spec_delivered` is true.
+- See candidate 2, `improve-codebase-architecture` review 2026-12-24.
 
 ### ServerIntent (master)
 
@@ -229,9 +242,8 @@ failure" invariant. Extracted from five hand-rolled copies across `ContainerLife
   throws `BadGatewayException("Agent not connected")`; reverts to the previous intent on ANY
   throw (send-false or await timeout/UNHEALTHY) and rethrows.
 - Bookkeeping only — no proto/spec knowledge, and no dependency on `ContainerLifecycle` (which
-  calls back into it), so no cycle. `sendDesiredState` stays on `ContainerLifecycle` as the one
-  sender; `ContainerLifecycle.persistDesiredStatus` and both private `setDesiredStatus` copies
-  are deleted.
+  calls back into it), so no cycle. `sendDesiredState` lives on `ServerSpecSync` as the one sender;
+  `ContainerLifecycle.persistDesiredStatus` and both private `setDesiredStatus` copies are deleted.
 - Writes via `transaction { Server.findById(...) }` (ADR-0004: the service owns the transaction;
   no bare-setter repo method).
 - Tested at the interface with H2 + a fake action block (`ServerIntentTest`): success / `false`

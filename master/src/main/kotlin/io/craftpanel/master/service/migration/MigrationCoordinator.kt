@@ -37,6 +37,7 @@ open class MigrationCoordinator(
     val gateway: AgentGateway,
     val dnsProvider: (() -> DnsProvider?)? = null,
     val lifecycle: ContainerLifecycle,
+    val specSync: ServerSpecSync,
     private val serverHostnames: ServerHostnames,
     val scope: CoroutineScope,
     private val eventFlow: MutableSharedFlow<MigrationEvent>?
@@ -142,7 +143,7 @@ open class MigrationCoordinator(
             log.info("Migration ${plan.migrationIdStr}: source ${plan.serverIdStr} is not running — skipping no_restart guard")
             return
         }
-        val sent = lifecycle.sendDesiredState(
+        val sent = specSync.sendDesiredState(
             plan.serverRow,
             DesiredStatus.RUNNING,
             nodeId = plan.sourceNodeIdStr,
@@ -162,7 +163,7 @@ open class MigrationCoordinator(
         if (plan.sourceStopped) {
             restartSource(plan)
         } else {
-            val sent = lifecycle.sendDesiredState(plan.serverRow, DesiredStatus.RUNNING, nodeId = plan.sourceNodeIdStr)
+            val sent = specSync.sendDesiredState(plan.serverRow, DesiredStatus.RUNNING, nodeId = plan.sourceNodeIdStr)
             if (sent) {
                 log.info("Migration ${plan.migrationIdStr}: source ${plan.serverIdStr} no_restart guard cleared")
             } else {
@@ -177,7 +178,7 @@ open class MigrationCoordinator(
         if (proxyServerIds.isEmpty()) return
         for (proxyServerId in proxyServerIds) {
             val proxyServer = serverRepository.findById(proxyServerId) ?: continue
-            val sent = lifecycle.sendDesiredState(proxyServer, DesiredStatus.RUNNING, forceRestart = true)
+            val sent = specSync.sendDesiredState(proxyServer, DesiredStatus.RUNNING, forceRestart = true)
             if (sent) {
                 log.info("Triggered proxy restart for server $proxyServerId after migration of $serverId to $targetIp:$port")
             } else {

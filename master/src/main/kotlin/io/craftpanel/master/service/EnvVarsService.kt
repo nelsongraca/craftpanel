@@ -59,9 +59,11 @@ class EnvVarsService(private val serverRepository: ServerRepository, private val
 
     fun updateStopCommand(serverId: Uuid, req: PatchStopCommandRequest) {
         serverRepository.findById(serverId) ?: throw NotFoundException("Server not found")
-        transaction {
-            val e = Server.findById(serverId) ?: return@transaction
-            e.stopCommand = req.stopCommand
+        specSync.reconcile(serverId) {
+            transaction {
+                val e = Server.findById(serverId) ?: return@transaction
+                e.stopCommand = req.stopCommand
+            }
         }
     }
 
