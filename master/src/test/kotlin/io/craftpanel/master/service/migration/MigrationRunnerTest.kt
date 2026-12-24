@@ -120,7 +120,7 @@ class MigrationRunnerTest :
                     serverIntent = ServerIntent(repos.serverRepository),
                     envVarsRepository = repos.envVarsRepository,
                     extraPortRepository = repos.extraPortRepository,
-                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
+                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository)
                 ),
                 serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
                 scope = TestScope(),
@@ -208,14 +208,8 @@ class MigrationRunnerTest :
                     }
                 val migration = MigrationRow(id = migrationId, serverId = serverId, sourceNodeId = nodeId, targetNodeId = targetNodeId, status = "PENDING", createdAt = "", completedAt = null)
                 val plan = createPlan(migration.id)
-                plan.rsyncPort = 25566
-                transaction {
-                    PortRegistry.insert {
-                        it[PortRegistry.nodeId] = EntityID(plan.targetNodeId, Nodes)
-                        it[PortRegistry.port] = 25566
-                        it[PortRegistry.protocol] = "TCP"
-                    }
-                }
+                val session = coord.rsyncSession(plan)
+                session.allocatePort() shouldBe 25565
 
                 val failing = object : MigrationStep {
                     override val stepNumber = 1

@@ -71,14 +71,6 @@ class UpdateNodeAssignmentStepTest :
                     it[Nodes.portRangeEnd] = 25600
                 }[Nodes.id].let { Uuid.parse(it.toString()) }
             }
-            transaction {
-                PortRegistry.insert {
-                    it[PortRegistry.nodeId] = targetNodeId
-                    it[PortRegistry.port] = 25601
-                    it[PortRegistry.protocol] = "TCP"
-                    it[PortRegistry.serverId] = EntityID(serverId, Servers)
-                }
-            }
             plan = MigrationPlan(
                 migrationId = Uuid.random(),
                 migrationIdStr = "mig-1",
@@ -114,7 +106,6 @@ class UpdateNodeAssignmentStepTest :
                 ),
                 targetPrivateIp = "10.0.0.2"
             )
-            plan.rsyncPort = 25601
             val repos = TestRepositories()
             coord = MigrationCoordinator(
                 migrationRepository = repos.migrationRepository,
@@ -130,7 +121,7 @@ class UpdateNodeAssignmentStepTest :
                     serverIntent = ServerIntent(repos.serverRepository),
                     envVarsRepository = repos.envVarsRepository,
                     extraPortRepository = repos.extraPortRepository,
-                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
+                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository)
                 ),
                 serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
                 scope = TestScope(),
@@ -138,8 +129,9 @@ class UpdateNodeAssignmentStepTest :
             )
         }
 
-        test("updates node id and releases rsync port") {
+        test("updates node id without releasing the rsync port before session close") {
             runTest {
+                val port = coord.rsyncSession(plan).allocatePort()
                 val result = UpdateNodeAssignmentStep().execute(plan, coord)
                 result.shouldBeInstanceOf<StepResult.Success>()
 
@@ -150,9 +142,17 @@ class UpdateNodeAssignmentStepTest :
                 }
                 updatedNodeId.let { Uuid.parse(it.toString()) } shouldBe targetNodeId
 
-                val remainingPorts = transaction {
+                var remainingPorts = transaction {
                     PortRegistry.selectAll()
-                        .where { PortRegistry.port eq 25601 }
+                        .where { PortRegistry.port eq port }
+                        .count()
+                }
+                remainingPorts shouldBe 1
+
+                coord.closeRsyncSession()
+                remainingPorts = transaction {
+                    PortRegistry.selectAll()
+                        .where { PortRegistry.port eq port }
                         .count()
                 }
                 remainingPorts shouldBe 0

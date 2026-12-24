@@ -274,7 +274,7 @@ val appModule = module {
             proxyPatchWriter = get(),
             backendForwardingService = get(),
             specSync = get(),
-            cloneRepository = get()
+            cloneDataService = get()
         )
     }
     single {
@@ -298,7 +298,8 @@ val appModule = module {
             settingsProvider = get(),
             specSync = get(),
             modRepository = get(),
-            proxyBackendRepository = get()
+            proxyBackendRepository = get(),
+            cloneDataService = get()
         )
     }
     single {

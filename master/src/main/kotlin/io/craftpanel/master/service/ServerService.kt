@@ -31,7 +31,8 @@ class ServerService(
     private val settingsProvider: SettingsProvider,
     private val specSync: ServerSpecSync,
     private val modRepository: ModRepository,
-    private val proxyBackendRepository: ProxyBackendRepository
+    private val proxyBackendRepository: ProxyBackendRepository,
+    private val cloneDataService: CloneDataService
 ) {
 
     private val log = LoggerFactory.getLogger(ServerService::class.java)
@@ -194,6 +195,10 @@ class ServerService(
         if (displayed != ServerStatus.STOPPED && displayed != ServerStatus.CRASH_LOOPED) {
             throw ConflictException("Server must be STOPPED before deletion")
         }
+
+        // Stop an in-flight data copy and close its receiver container / port before the row
+        // (and its CASCADE'd job rows) disappear.
+        cloneDataService.cancelFor(id)
 
         val recordId = existing.dnsRecordId
         if (recordId != null) {

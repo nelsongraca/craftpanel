@@ -712,6 +712,31 @@ blank-means-unset rules.
 - Tested pure (`SettingsTest`): defaults on empty rows, overrides, blank handling, parse fallback.
 - See candidate 4, `improve-codebase-architecture` review 2026-09-20.
 
+### RsyncTransferSession (master)
+
+The one owner of a master-side rsync transfer from a source node to a short-lived receiver on a
+target node. Lives in `master/service/rsync/` beside `RsyncPortAllocator` (moved out of
+`service.migration`), shared by migration steps and the clone data copy.
+
+- `RsyncTransferSpec` — immutable facts: transfer id (opaque, echoed by agents), server id,
+  optional source server id (clone reads another server's data dir), source/target node ids,
+  target private IP, rsync image, container name prefix.
+- `RsyncTransferSession` — stateful single-use session: `allocatePort()` allocates + registers
+  the receiver port via `RsyncPortAllocator`; `prepareReceiver(timeout)` sends
+  `PrepareRsyncReceive` and correlates `RsyncReady` by transfer id; `runPass(isFinalPass, timeout,
+  include, exclude, onProgress)` sends `StartRsync` and correlates progress/complete by transfer
+  id + pass; `close()` best-effort removes the receiver container and releases the port (idempotent,
+  never throws). Failures throw `RsyncTransferException`; callers map to step/job status.
+- Owns the destination IP rule: same source/target node → `127.0.0.1` (loopback/host-network
+  sender), else the target node's private IP — the ADR-0009 loopback trap has one owner.
+- `MigrationCoordinator` owns the per-migration session (`rsyncSession(plan)` / `closeRsyncSession()`
+  called from `MigrationRunner` finally); `MigrationPlan` carries no rsync port/password state.
+- `CloneDataService` delegates its transfer to the session and remains the owner of clone-job
+  lifecycle: one guarded `createAndLaunch` for start/retry, `isCopying` used by
+  `ServerLifecycleService.startServer`, and `cancelFor` (called by `ServerService.deleteServer`)
+  cancels the job and closes its session.
+- See candidate 1, `improve-codebase-architecture` review 2026-12-24.
+
 ### ContainerNames (common)
 
 The one owner of the Docker name convention, shared by master and agent via the `:common` module.

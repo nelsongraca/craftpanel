@@ -126,7 +126,7 @@ class MigrationCoordinatorTest :
                     serverIntent = ServerIntent(repos.serverRepository),
                     envVarsRepository = repos.envVarsRepository,
                     extraPortRepository = repos.extraPortRepository,
-                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
+                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository)
                 ),
                 serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
                 scope = TestScope(),
@@ -231,14 +231,14 @@ class MigrationCoordinatorTest :
             }
         }
 
-        test("allocateRsyncPort allocates first free port") {
+        test("rsync session allocates first free port") {
             runTest {
-                val port = coord.allocateRsyncPort(plan)
+                val port = coord.rsyncSession(plan).allocatePort()
                 port shouldBe 25565
             }
         }
 
-        test("allocateRsyncPort throws when port range exhausted") {
+        test("rsync session port allocation throws when port range exhausted") {
             runTest {
                 for (i in 25565..25600) {
                     transaction {
@@ -250,7 +250,7 @@ class MigrationCoordinatorTest :
                     }
                 }
                 shouldThrow<PortExhaustedException> {
-                    coord.allocateRsyncPort(plan)
+                    coord.rsyncSession(plan).allocatePort()
                 }
             }
         }

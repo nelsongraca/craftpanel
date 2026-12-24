@@ -1,4 +1,4 @@
-package io.craftpanel.master.service.migration
+package io.craftpanel.master.service.rsync
 
 import io.craftpanel.master.database.schema.PortRegistry
 import io.craftpanel.master.service.PortAllocator
@@ -10,9 +10,9 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.uuid.Uuid
 
 /**
- * Reserves and releases a host port for a short-lived rsyncd receiver. Shared by migration (cross
- * node, one receiver) and clone data copy (same node or cross node) so the port registry has a
- * single owner and the release path can never drift between the two callers.
+ * Reserves and releases a host port for a short-lived rsyncd receiver. Owned by
+ * [RsyncTransferSession] so the port registry has a single owner and every transfer releases its
+ * reservation through the same path.
  */
 object RsyncPortAllocator {
 

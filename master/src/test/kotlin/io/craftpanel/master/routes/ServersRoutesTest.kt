@@ -101,6 +101,15 @@ class ServersRoutesTest :
                 patchService = ProxyConfigPatchService(repos.proxyBackendRepository, serverRepository),
                 writeFile = { _, _, _ -> }
             )
+            val cloneDataService = CloneDataService(
+                cloneRepository = repos.cloneRepository,
+                serverRepository = serverRepository,
+                nodeRepository = nodeRepository,
+                envVarsRepository = repos.envVarsRepository,
+                portAllocator = createTestPortAllocator(repos.portRepository),
+                gateway = gateway,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            )
             val lifecycleService = ServerLifecycleService(
                 lifecycle = lifecycle,
                 serverRepository = serverRepository,
@@ -115,7 +124,7 @@ class ServersRoutesTest :
                     specSync = specSync
                 ),
                 specSync = specSync,
-                cloneRepository = repos.cloneRepository
+                cloneDataService = cloneDataService
             )
             val exposureService = ServerExposureService(
                 dnsProvider = { dnsProvider },
@@ -143,15 +152,6 @@ class ServersRoutesTest :
                 networkService = networkService,
                 serverHostnames = serverHostnames
             )
-            val cloneDataService = CloneDataService(
-                cloneRepository = repos.cloneRepository,
-                serverRepository = serverRepository,
-                nodeRepository = nodeRepository,
-                envVarsRepository = repos.envVarsRepository,
-                portAllocator = createTestPortAllocator(repos.portRepository),
-                gateway = gateway,
-                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            )
             serversRoutes(
                 ServerService(
                     gateway = gateway,
@@ -161,7 +161,8 @@ class ServersRoutesTest :
                     settingsProvider = SettingsProvider(settingsRepository),
                     specSync = specSync,
                     modRepository = repos.modRepository,
-                    proxyBackendRepository = repos.proxyBackendRepository
+                    proxyBackendRepository = repos.proxyBackendRepository,
+                    cloneDataService = cloneDataService
                 ),
                 provisioning,
                 ServerQueryService(

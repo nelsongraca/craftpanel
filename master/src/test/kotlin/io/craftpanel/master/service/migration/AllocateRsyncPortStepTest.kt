@@ -94,7 +94,7 @@ class AllocateRsyncPortStepTest :
                     serverIntent = ServerIntent(repos.serverRepository),
                     envVarsRepository = repos.envVarsRepository,
                     extraPortRepository = repos.extraPortRepository,
-                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
+                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository)
                 ),
                 serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
                 scope = TestScope(),
@@ -107,7 +107,7 @@ class AllocateRsyncPortStepTest :
                 val step = AllocateRsyncPortStep()
                 val result = step.execute(plan, coord)
                 result.shouldBeInstanceOf<StepResult.Success>()
-                plan.rsyncPort shouldBe 25565
+                coord.rsyncSession(plan).allocatedPort shouldBe 25565
             }
         }
 
@@ -123,7 +123,7 @@ class AllocateRsyncPortStepTest :
                 val step = AllocateRsyncPortStep()
                 val result = step.execute(plan, coord)
                 result.shouldBeInstanceOf<StepResult.Success>()
-                plan.rsyncPort shouldBe 25566
+                coord.rsyncSession(plan).allocatedPort shouldBe 25566
             }
         }
 
@@ -142,31 +142,6 @@ class AllocateRsyncPortStepTest :
                 val result = step.execute(plan, coord)
                 result.shouldBeInstanceOf<StepResult.Failure>()
                 result.error shouldBe "Port allocation failed: No free ports in range 25565-25600 on node ${plan.targetNodeId}"
-            }
-        }
-
-        test("allocateRsyncPort is testable with a fake coordinator and plain plan (no DB)") {
-            runTest {
-                val fakeCoord = object : MigrationCoordinator(
-                    migrationRepository = coord.migrationRepository,
-                    serverRepository = coord.serverRepository,
-                    portAllocator = coord.portAllocator,
-                    proxyBackendRepository = coord.proxyBackendRepository,
-                    nodeRepository = coord.nodeRepository,
-                    gateway = coord.gateway,
-                    dnsProvider = null,
-                    lifecycle = coord.lifecycle,
-                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), coord.serverRepository),
-                    scope = coord.scope,
-                    eventFlow = null
-                ) {
-                    override fun allocateRsyncPort(plan: MigrationPlan): Int = 40000
-                }
-
-                val step = AllocateRsyncPortStep()
-                val result = step.execute(plan, fakeCoord)
-                result.shouldBeInstanceOf<StepResult.Success>()
-                plan.rsyncPort shouldBe 40000
             }
         }
     })

@@ -10,6 +10,8 @@ import io.craftpanel.master.domain.MigrationStepStatus
 import io.craftpanel.master.domain.ServerStatus
 import io.craftpanel.master.service.*
 import io.craftpanel.master.service.repo.*
+import io.craftpanel.master.service.rsync.RsyncTransferSession
+import io.craftpanel.master.service.rsync.RsyncTransferSpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -42,6 +44,30 @@ open class MigrationCoordinator(
 
     private val clock = Clock.System
     private val log = org.slf4j.LoggerFactory.getLogger("MigrationCoordinator")
+
+    private var rsyncSession: RsyncTransferSession? = null
+
+    /** The one rsync session for this migration run, created lazily on first use. */
+    open fun rsyncSession(plan: MigrationPlan): RsyncTransferSession = rsyncSession ?: RsyncTransferSession(
+        spec = RsyncTransferSpec(
+            transferId = plan.migrationIdStr,
+            serverId = plan.serverIdStr,
+            sourceNodeId = plan.sourceNodeId,
+            targetNodeId = plan.targetNodeId,
+            targetPrivateIp = plan.targetPrivateIp,
+            rsyncImage = plan.rsyncImage,
+            containerNamePrefix = plan.containerNamePrefix
+        ),
+        gateway = gateway,
+        portAllocator = portAllocator,
+        scope = scope
+    ).also { rsyncSession = it }
+
+    /** Closes the migration's rsync session (receiver removal + port release); idempotent. */
+    open fun closeRsyncSession() {
+        rsyncSession?.close()
+        rsyncSession = null
+    }
 
     open suspend fun emit(event: MigrationEvent) {
         eventFlow?.emit(event)
@@ -145,8 +171,6 @@ open class MigrationCoordinator(
         }
         plan.sourceGuarded = false
     }
-
-    open fun allocateRsyncPort(plan: MigrationPlan): Int = RsyncPortAllocator.allocate(portAllocator, plan.targetNodeId)
 
     open fun updateProxyBackendsAfterMigration(serverId: Uuid, targetIp: String, port: Int) {
         val proxyServerIds = proxyBackendRepository.findProxyServersForBackend(serverId)

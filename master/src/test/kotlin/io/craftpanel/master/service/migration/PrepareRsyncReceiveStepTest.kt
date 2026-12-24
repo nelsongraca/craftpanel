@@ -1,5 +1,6 @@
 package io.craftpanel.master.service.migration
 import io.craftpanel.master.*
+import io.craftpanel.master.database.schema.Nodes
 import io.craftpanel.master.domain.AgentEvent
 import io.craftpanel.master.domain.ServerType
 import io.craftpanel.master.service.*
@@ -14,6 +15,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import org.jetbrains.exposed.v1.jdbc.insert
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
 
@@ -21,12 +24,27 @@ class PrepareRsyncReceiveStepTest :
     FunSpec({
         lateinit var events: MutableSharedFlow<AgentEvent>
         lateinit var gateway: TestAgentGateway
+        lateinit var targetNodeId: Uuid
 
         beforeTest {
             TestDatabase.initIfNeeded()
             TestDatabase.reset()
             events = MutableSharedFlow(extraBufferCapacity = 16)
             gateway = TestAgentGateway(agentEvents = events)
+            targetNodeId = transaction {
+                Nodes.insert {
+                    it[Nodes.hostname] = "target"
+                    it[Nodes.displayName] = "target"
+                    it[Nodes.publicIp] = "1.2.3.4"
+                    it[Nodes.privateIp] = "10.0.0.1"
+                    it[Nodes.tokenHash] = "a".repeat(64)
+                    it[Nodes.status] = "ACTIVE"
+                    it[Nodes.totalRamMb] = 8192
+                    it[Nodes.totalCpuMillicores] = 0
+                    it[Nodes.portRangeStart] = 25565
+                    it[Nodes.portRangeEnd] = 25600
+                }[Nodes.id].let { id -> Uuid.parse(id.toString()) }
+            }
         }
 
         fun plan() = MigrationPlan(
@@ -36,7 +54,7 @@ class PrepareRsyncReceiveStepTest :
             serverIdStr = "srv-1",
             sourceNodeId = Uuid.random(),
             sourceNodeIdStr = "src-1",
-            targetNodeId = Uuid.random(),
+            targetNodeId = targetNodeId,
             targetNodeIdStr = "tgt-1",
             rsyncImage = "alpine",
             playerWarningMessage = "Server restarting",
@@ -55,7 +73,7 @@ class PrepareRsyncReceiveStepTest :
                 createdAt = "", updatedAt = ""
             ),
             targetNodeRow = NodeRow(
-                id = Uuid.random(), displayName = "target", hostname = "target",
+                id = targetNodeId, displayName = "target", hostname = "target",
                 publicIp = "1.2.3.4", privateIp = "10.0.0.1", tokenHash = "",
                 status = "ACTIVE", health = "HEALTHY", totalRamMb = 8192, totalCpuMillicores = 0,
                 systemRamUsedMb = null, portRangeStart = 25565, portRangeEnd = 25600,
@@ -63,7 +81,7 @@ class PrepareRsyncReceiveStepTest :
                 createdAt = "", updatedAt = ""
             ),
             targetPrivateIp = "10.0.0.1"
-        ).apply { rsyncPort = 25566 }
+        )
 
         fun coord(scope: TestScope, gw: TestAgentGateway = gateway): MigrationCoordinator {
             val repos = TestRepositories()
@@ -81,7 +99,7 @@ class PrepareRsyncReceiveStepTest :
                     serverIntent = ServerIntent(repos.serverRepository),
                     envVarsRepository = repos.envVarsRepository,
                     extraPortRepository = repos.extraPortRepository,
-                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
+                    serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository)
                 ),
                 serverHostnames = ServerHostnames(SettingsProvider(SettingsRepositoryImpl()), repos.serverRepository),
                 scope = scope,
@@ -93,13 +111,15 @@ class PrepareRsyncReceiveStepTest :
             runTest {
                 val p = plan()
                 val c = coord(this)
+                val port = c.rsyncSession(p).allocatePort()
                 launch {
                     delay(50.milliseconds)
                     events.emit(AgentEvent.RsyncReadyEvent("mig-1", "secret123"))
                 }
                 val result = PrepareRsyncReceiveStep().execute(p, c)
                 result.shouldBeInstanceOf<StepResult.Success>()
-                p.rsyncPassword shouldBe "secret123"
+                c.rsyncSession(p).allocatedPort shouldBe port
+                gateway.sent.last().second.prepareRsyncReceive.port shouldBe port
             }
         }
 
@@ -108,6 +128,7 @@ class PrepareRsyncReceiveStepTest :
                 val p = plan()
                 val badGateway = TestAgentGateway(agentEvents = events, sendResult = false)
                 val c = coord(this, badGateway)
+                c.rsyncSession(p).allocatePort()
                 val result = PrepareRsyncReceiveStep().execute(p, c)
                 result.shouldBeInstanceOf<StepResult.Failure>()
             }
@@ -117,6 +138,7 @@ class PrepareRsyncReceiveStepTest :
             runTest {
                 val p = plan()
                 val c = coord(this)
+                c.rsyncSession(p).allocatePort()
                 val result = PrepareRsyncReceiveStep().execute(p, c)
                 result.shouldBeInstanceOf<StepResult.Failure>()
             }

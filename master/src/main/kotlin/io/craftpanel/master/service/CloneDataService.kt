@@ -3,22 +3,20 @@ package io.craftpanel.master.service
 import io.craftpanel.common.ContainerNames
 import io.craftpanel.master.domain.AgentEvent
 import io.craftpanel.master.domain.ServerStatus
-import io.craftpanel.master.service.migration.RsyncPortAllocator
 import io.craftpanel.master.service.repo.EnvVarsRepository
 import io.craftpanel.master.service.repo.NodeRepository
 import io.craftpanel.master.service.repo.ServerCloneRepository
 import io.craftpanel.master.service.repo.ServerCloneRow
 import io.craftpanel.master.service.repo.ServerRepository
-import io.craftpanel.proto.masterMessage
-import io.craftpanel.proto.prepareRsyncReceiveCommand
-import io.craftpanel.proto.removeContainerCommand
-import io.craftpanel.proto.startRsyncCommand
+import io.craftpanel.master.service.repo.ServerView
+import io.craftpanel.master.service.rsync.RsyncTransferSession
+import io.craftpanel.master.service.rsync.RsyncTransferSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import org.slf4j.LoggerFactory
@@ -83,10 +81,12 @@ class CloneDataService(
 ) {
 
     private val log = LoggerFactory.getLogger(CloneDataService::class.java)
-    private val names = ContainerNames(containerNamePrefix)
 
     /** Live job handles, so a delete/cancel can actually stop the transfer instead of orphaning it. */
     private val running = ConcurrentHashMap<Uuid, Job>()
+
+    /** Live transfer sessions, so cancellation closes the receiver container and releases the port. */
+    private val sessions = ConcurrentHashMap<Uuid, RsyncTransferSession>()
 
     /** Last reported progress per clone job; the DB only stores status, not byte counters. */
     private val progress = ConcurrentHashMap<Uuid, ProgressSnapshot>()
@@ -172,26 +172,13 @@ class CloneDataService(
     fun start(serverId: Uuid, sourceServerId: Uuid, selection: CloneSelection): ServerCloneRow {
         val server = serverRepository.findById(serverId)
             ?: throw NotFoundException("Server not found")
-        val source = serverRepository.findById(sourceServerId)
-            ?: throw NotFoundException("Source server not found")
-        if (cloneRepository.findActiveForServer(serverId) != null) {
-            throw ConflictException("A data copy is already running for this server")
-        }
-        if (ServerStatus.fromDb(server.status).isRunning) {
-            throw ConflictException("Server must be stopped before copying data")
-        }
-
-        val job = cloneRepository.create(
-            serverId = serverId,
+        return createAndLaunch(
+            server = server,
             sourceServerId = sourceServerId,
-            sourceNodeId = source.nodeId,
-            targetNodeId = server.nodeId,
             mode = selection.mode,
             includePatterns = selection.include.joinToString("\n"),
             excludePatterns = selection.exclude.joinToString("\n")
         )
-        launch(job, selection.include, selection.exclude)
-        return job
     }
 
     /**
@@ -199,34 +186,50 @@ class CloneDataService(
      * "retry" action after a failure; the server is kept (empty or partially populated) meanwhile.
      */
     fun retry(serverId: Uuid): ServerCloneRow {
-        if (cloneRepository.findActiveForServer(serverId) != null) {
-            throw ConflictException("A data copy is already running for this server")
-        }
         val previous = cloneRepository.findLatestForServer(serverId)
             ?: throw NotFoundException("No data copy to retry for this server")
         val server = serverRepository.findById(serverId)
             ?: throw NotFoundException("Server not found")
-        val source = serverRepository.findById(previous.sourceServerId)
-            ?: throw NotFoundException("Source server not found")
-
-        val include = previous.includePatterns.lines().filter { it.isNotBlank() }
-        val exclude = previous.excludePatterns.lines().filter { it.isNotBlank() }
-        val job = cloneRepository.create(
-            serverId = serverId,
+        return createAndLaunch(
+            server = server,
             sourceServerId = previous.sourceServerId,
-            sourceNodeId = source.nodeId,
-            targetNodeId = server.nodeId,
             mode = previous.mode,
             includePatterns = previous.includePatterns,
             excludePatterns = previous.excludePatterns
         )
-        launch(job, include, exclude)
+    }
+
+    /** Shared guarded job creation for start and retry: idle server, stopped server, existing source. */
+    private fun createAndLaunch(server: ServerView, sourceServerId: Uuid, mode: String, includePatterns: String, excludePatterns: String): ServerCloneRow {
+        if (cloneRepository.findActiveForServer(server.id) != null) {
+            throw ConflictException("A data copy is already running for this server")
+        }
+        if (ServerStatus.fromDb(server.status).isRunning) {
+            throw ConflictException("Server must be stopped before copying data")
+        }
+        val source = serverRepository.findById(sourceServerId)
+            ?: throw NotFoundException("Source server not found")
+        val job = cloneRepository.create(
+            serverId = server.id,
+            sourceServerId = sourceServerId,
+            sourceNodeId = source.nodeId,
+            targetNodeId = server.nodeId,
+            mode = mode,
+            includePatterns = includePatterns,
+            excludePatterns = excludePatterns
+        )
+        launch(
+            job,
+            includePatterns.lines().filter { it.isNotBlank() },
+            excludePatterns.lines().filter { it.isNotBlank() }
+        )
         return job
     }
 
     /** Cancels an in-flight copy (e.g. the cloned server is being deleted). */
     fun cancelFor(serverId: Uuid) {
         running.remove(serverId)?.cancel()
+        sessions.remove(serverId)?.close()
         cloneRepository.cancelActiveForServer(serverId, "Cancelled")
         progress.remove(serverId)
     }
@@ -273,6 +276,9 @@ class CloneDataService(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // A cancellation may surface as a transfer error after the session was closed by
+                // cancelFor; never overwrite the cancelled job status in that race.
+                currentCoroutineContext().ensureActive()
                 log.error("Clone ${job.id}: data copy failed", e)
                 fail(job, e.message ?: "Unknown error")
             } finally {
@@ -286,107 +292,49 @@ class CloneDataService(
         val jobId = job.id.toString()
         val targetNode = nodeRepository.findById(job.targetNodeId)
             ?: return fail(job, "Target node no longer exists")
-        val sameNode = job.sourceNodeId == job.targetNodeId
-        val destIp = if (sameNode) "127.0.0.1" else targetNode.privateIp
-
-        val port = try {
-            RsyncPortAllocator.allocate(portAllocator, job.targetNodeId)
-        } catch (e: Exception) {
-            return fail(job, "Port allocation failed: ${e.message}")
-        }
-
+        val session = RsyncTransferSession(
+            spec = RsyncTransferSpec(
+                transferId = jobId,
+                serverId = job.serverId.toString(),
+                sourceServerId = job.sourceServerId.toString(),
+                sourceNodeId = job.sourceNodeId,
+                targetNodeId = job.targetNodeId,
+                targetPrivateIp = targetNode.privateIp,
+                rsyncImage = rsyncImage,
+                containerNamePrefix = containerNamePrefix
+            ),
+            gateway = gateway,
+            portAllocator = portAllocator,
+            scope = scope
+        )
+        sessions[job.serverId] = session
         try {
-            val ready = Channel<AgentEvent.RsyncReadyEvent>(Channel.BUFFERED)
-            val complete = Channel<AgentEvent.RsyncCompleteEvent>(Channel.BUFFERED)
-            var lastPercent = -1
-            val events = scope.launch {
-                gateway.agentEvents.collect { event ->
-                    when (event) {
-                        is AgentEvent.RsyncReadyEvent ->
-                            if (event.migrationId == jobId) ready.trySend(event)
-
-                        is AgentEvent.RsyncCompleteEvent ->
-                            if (event.migrationId == jobId) complete.trySend(event)
-
-                        is AgentEvent.RsyncProgressEvent -> if (event.migrationId == jobId) {
-                            if (event.percentComplete != lastPercent) {
-                                lastPercent = event.percentComplete
-                                reportProgress(job, event.percentComplete, event.bytesTransferred)
-                            }
-                        }
-
-                        else -> {}
-                    }
-                }
-            }
-
+            emitProgress(job, STATUS_RUNNING, 0, 0L, null)
             try {
-                emitProgress(job, STATUS_RUNNING, 0, 0L, null)
-
-                val prepared = gateway.sendToNode(
-                    job.targetNodeId.toString(),
-                    masterMessage {
-                        prepareRsyncReceive = prepareRsyncReceiveCommand {
-                            migrationId = jobId
-                            serverId = job.serverId.toString()
-                            this.port = port
-                            rsyncImage = this@CloneDataService.rsyncImage
-                        }
-                    }
-                )
-                if (!prepared) return fail(job, "Target node is not connected")
-
-                val readyEvent = withTimeoutOrNull(readyTimeout) { ready.receive() }
-                    ?: return fail(job, "Timed out waiting for the rsync receiver on the target node")
-
-                val started = gateway.sendToNode(
-                    job.sourceNodeId.toString(),
-                    masterMessage {
-                        startRsync = startRsyncCommand {
-                            migrationId = jobId
-                            serverId = job.serverId.toString()
-                            sourceServerId = job.sourceServerId.toString()
-                            this.destinationIp = destIp
-                            destinationPort = port
-                            rsyncPassword = readyEvent.rsyncPassword
-                            rsyncImage = this@CloneDataService.rsyncImage
-                            isFinalPass = false
-                            includePatterns.addAll(include)
-                            excludePatterns.addAll(exclude)
-                        }
-                    }
-                )
-                if (!started) return fail(job, "Source node is not connected")
-
-                val done = withTimeoutOrNull(transferTimeout) { complete.receive() }
-                    ?: return fail(job, "Timed out waiting for the data copy to finish")
-                if (!done.success) return fail(job, done.errorMessage.ifBlank { "rsync failed" })
-
-                cloneRepository.updateStatus(job.id, STATUS_COMPLETED)
-                emitProgress(job, STATUS_COMPLETED, 100, progress[job.serverId]?.bytes ?: 0L, null)
-                log.info("Clone $jobId: data copy completed (${progress[job.serverId]?.bytes ?: 0L} bytes)")
-            } finally {
-                events.cancel()
-                ready.close()
-                complete.close()
+                session.allocatePort()
+            } catch (e: Exception) {
+                return fail(job, "Port allocation failed: ${e.message}")
             }
-        } finally {
-            removeReceiver(job)
-            RsyncPortAllocator.release(job.targetNodeId, port)
-        }
-    }
-
-    private suspend fun removeReceiver(job: ServerCloneRow) {
-        runCatching {
-            gateway.sendToNode(
-                job.targetNodeId.toString(),
-                masterMessage {
-                    removeContainer = removeContainerCommand {
-                        containerName = names.rsyncReceive(job.id.toString())
-                        force = true
+            session.prepareReceiver(readyTimeout)
+            var lastPercent = -1
+            session.runPass(
+                isFinalPass = false,
+                timeout = transferTimeout,
+                include = include,
+                exclude = exclude,
+                onProgress = { update ->
+                    if (update.percentComplete != lastPercent) {
+                        lastPercent = update.percentComplete
+                        reportProgress(job, update.percentComplete, update.bytesTransferred)
                     }
                 }
             )
+            cloneRepository.updateStatus(job.id, STATUS_COMPLETED)
+            emitProgress(job, STATUS_COMPLETED, 100, progress[job.serverId]?.bytes ?: 0L, null)
+            log.info("Clone $jobId: data copy completed (${progress[job.serverId]?.bytes ?: 0L} bytes)")
+        } finally {
+            sessions.remove(job.serverId, session)
+            session.close()
         }
     }
 

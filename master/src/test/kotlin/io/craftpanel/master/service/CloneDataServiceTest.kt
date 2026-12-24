@@ -3,23 +3,31 @@ package io.craftpanel.master.service
 import io.craftpanel.master.TestAgentGateway
 import io.craftpanel.master.TestDatabase
 import io.craftpanel.master.TestRepositories
+import io.craftpanel.master.database.entity.Server
 import io.craftpanel.master.database.schema.Nodes
 import io.craftpanel.master.database.schema.ServerEnvVars
 import io.craftpanel.master.database.schema.Servers
+import io.craftpanel.master.domain.AgentEvent
 import io.craftpanel.master.service.repo.impl.EnvVarsRepositoryImpl
 import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
 import io.craftpanel.master.service.repo.impl.ServerRepositoryImpl
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
 
 class CloneDataServiceTest :
@@ -32,8 +40,12 @@ class CloneDataServiceTest :
         lateinit var sourceId: Uuid
         lateinit var targetId: Uuid
 
-        fun newService(sendResult: Boolean = false, scope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined)): CloneDataService {
-            gateway = TestAgentGateway(sendResult = sendResult)
+        fun newService(
+            sendResult: Boolean = false,
+            scope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined),
+            events: MutableSharedFlow<AgentEvent> = MutableSharedFlow(extraBufferCapacity = 32)
+        ): CloneDataService {
+            gateway = TestAgentGateway(agentEvents = events, sendResult = sendResult)
             return CloneDataService(
                 cloneRepository = repos.cloneRepository,
                 serverRepository = ServerRepositoryImpl(),
@@ -219,5 +231,54 @@ class CloneDataServiceTest :
 
             service.isCopying(targetId) shouldBe false
             service.statusFor(targetId)?.status shouldBe "FAILED"
+        }
+
+        test("retry rejects a server that is running") {
+            service.start(targetId, sourceId, service.resolve(sourceId, CloneDataCopy(mode = "all")))
+            transaction {
+                Server.findById(targetId)?.let { it.status = "HEALTHY" }
+            }
+            shouldThrow<ConflictException> { service.retry(targetId) }
+        }
+
+        test("a connected transfer completes the job and removes the receiver") {
+            runTest {
+                val events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 32)
+                service = newService(sendResult = true, scope = this, events = events)
+                val job = service.start(targetId, sourceId, service.resolve(sourceId, CloneDataCopy(mode = "all")))
+                launch {
+                    delay(10.milliseconds)
+                    events.emit(AgentEvent.RsyncReadyEvent(job.id.toString(), "pw"))
+                    delay(10.milliseconds)
+                    events.emit(AgentEvent.RsyncProgressEvent(job.id.toString(), false, 50, 1024, "copying"))
+                    events.emit(AgentEvent.RsyncCompleteEvent(job.id.toString(), false, true, ""))
+                }
+                delay(100.milliseconds)
+
+                service.statusFor(targetId)?.status shouldBe "COMPLETED"
+                gateway.sent.any { it.second.hasRemoveContainer() } shouldBe true
+                repos.portRepository.findUsedPortsOnNode(nodeId).shouldBeEmpty()
+            }
+        }
+
+        test("cancelling an active transfer closes the receiver and releases its port") {
+            runTest {
+                val events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 32)
+                service = newService(sendResult = true, scope = this, events = events)
+                val job = service.start(targetId, sourceId, service.resolve(sourceId, CloneDataCopy(mode = "all")))
+                launch {
+                    delay(10.milliseconds)
+                    events.emit(AgentEvent.RsyncReadyEvent(job.id.toString(), "pw"))
+                }
+                delay(50.milliseconds)
+
+                service.cancelFor(targetId)
+                delay(50.milliseconds)
+
+                service.isCopying(targetId) shouldBe false
+                service.statusFor(targetId)?.status shouldBe "FAILED"
+                gateway.sent.any { it.second.hasRemoveContainer() } shouldBe true
+                repos.portRepository.findUsedPortsOnNode(nodeId).shouldBeEmpty()
+            }
         }
     })

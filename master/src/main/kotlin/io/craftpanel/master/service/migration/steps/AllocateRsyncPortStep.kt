@@ -8,7 +8,7 @@ class AllocateRsyncPortStep : MigrationStep {
     override val description = "Allocate rsync port on target node"
 
     override suspend fun execute(plan: MigrationPlan, coord: MigrationCoordinator): StepResult = try {
-        plan.rsyncPort = coord.allocateRsyncPort(plan)
+        coord.rsyncSession(plan).allocatePort()
         StepResult.Success
     } catch (e: Exception) {
         StepResult.Failure("Port allocation failed: ${e.message}")

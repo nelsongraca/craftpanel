@@ -1,15 +1,8 @@
 package io.craftpanel.master.service.migration
 
-import io.craftpanel.common.ContainerNames
-import io.craftpanel.master.database.schema.PortRegistry
 import io.craftpanel.master.domain.MigrationStatus
 import io.craftpanel.master.service.MigrationEvent
-import io.craftpanel.proto.masterMessage
-import io.craftpanel.proto.removeContainerCommand
 import kotlinx.coroutines.delay
-import org.jetbrains.exposed.v1.core.*
-import org.jetbrains.exposed.v1.jdbc.*
-import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.time.Duration.Companion.seconds
 
 class MigrationRunner(private val steps: List<MigrationStep>, private val plan: MigrationPlan, private val coord: MigrationCoordinator) {
@@ -37,18 +30,7 @@ class MigrationRunner(private val steps: List<MigrationStep>, private val plan: 
             // A failed migration must not leave the source under the no_restart sync guard —
             // otherwise a future crash would never auto-restart it.
             if (!completed) runCatching { coord.unfreezeSource(plan) }
-            runCatching {
-                coord.gateway.sendToNode(
-                    plan.targetNodeIdStr,
-                    masterMessage {
-                        removeContainer = removeContainerCommand {
-                            containerName = ContainerNames(plan.containerNamePrefix).rsyncReceive(plan.migrationIdStr)
-                            force = true
-                        }
-                    }
-                )
-            }
-            transaction { PortRegistry.deleteWhere { (PortRegistry.nodeId eq plan.targetNodeId) and (PortRegistry.port eq plan.rsyncPort) and (PortRegistry.protocol eq "TCP") } }
+            runCatching { coord.closeRsyncSession() }
         }
     }
 }

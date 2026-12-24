@@ -21,8 +21,6 @@ data class MigrationPlan(
     val targetPrivateIp: String
 ) {
 
-    var rsyncPort: Int = 0
-    var rsyncPassword: String = ""
     var sourceStopped: Boolean = false
 
     /** True while the source is under a `no_restart` guard for the duration of the live sync. */
