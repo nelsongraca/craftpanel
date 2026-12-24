@@ -29,7 +29,8 @@ Defines a condition that master monitors. When the condition is met, an `alert_e
 Exactly one of `threshold_value` or `threshold_state` should be non-null for a given row. Numeric thresholds fire when the metric exceeds the value (e.g. `ram_percent > 90`). State thresholds fire
 when the metric equals the specified state string. `server_health` is compared against the agent-reported server status (`STOPPED`, `STARTING`, `HEALTHY`, `STOPPING`, `UNHEALTHY`,
 `CRASH_LOOPED`); a `server_health = CRASH_LOOPED` threshold on a server is the crash-loop alert, and it resolves as soon as the server reports any other status. Status thresholds are
-opt-in — no threshold rows are created automatically.
+opt-in — no threshold rows are created automatically. Editing a threshold's metric or trigger resolves any open
+event for that threshold before the new condition is evaluated.
 
 ---
 

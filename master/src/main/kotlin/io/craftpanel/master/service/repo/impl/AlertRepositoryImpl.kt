@@ -48,6 +48,19 @@ class AlertRepositoryImpl : AlertRepository {
             ?.toThresholdRow()
     }
 
+    override fun updateThreshold(id: Uuid, metric: String, thresholdValue: Double?, thresholdState: String?): AlertThresholdRow? = transaction {
+        val updated = AlertThresholds.update({ AlertThresholds.id eq id }) {
+            it[AlertThresholds.metric] = metric
+            it[AlertThresholds.thresholdValue] = thresholdValue
+            it[AlertThresholds.thresholdState] = thresholdState
+        }
+        if (updated == 0) return@transaction null
+        AlertThresholds.selectAll()
+            .where { AlertThresholds.id eq id }
+            .first()
+            .toThresholdRow()
+    }
+
     override fun deleteThreshold(id: Uuid) {
         transaction {
             AlertEvents.deleteWhere { AlertEvents.thresholdId eq id }

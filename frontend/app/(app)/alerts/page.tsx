@@ -1,7 +1,7 @@
 "use client";
 
 import {useEffect, useState} from "react";
-import {AlertTriangle, Bell, CheckCircle, Plus, Trash2, X} from "lucide-react";
+import {AlertTriangle, CheckCircle, Pencil, Plus, Trash2, X} from "lucide-react";
 import {
     createAlertThreshold,
     deleteAlertThreshold,
@@ -9,11 +9,13 @@ import {
     listAlertScopes,
     listAlertThresholds,
     listAttachableNotificationChannels,
+    updateAlertThreshold,
 } from "@/lib/generated/sdk.gen";
 import type {
     AlertScopeTargetsResponse,
     CreateAlertThresholdRequest as CreateRequest,
     NotificationChannelAttachableResponse,
+    UpdateAlertThresholdRequest as UpdateRequest,
 } from "@/lib/generated/types.gen";
 import type {AlertEvent, AlertThreshold} from "@/lib/types";
 import {useResourceList} from "@/lib/hooks/useResourceList";
@@ -24,7 +26,6 @@ import {SelectField, BTN_PRIMARY} from "@/components/ui/form-elements";
 import {SmartList, type SmartListColumn} from "@/components/ui/smart-list";
 import PageHeader from "@/app/components/PageHeader";
 import {NotificationChannelsSection} from "@/components/notifications/NotificationChannelsSection";
-import {ThresholdChannelsDialog} from "@/components/notifications/ThresholdChannelsDialog";
 
 async function loadThresholds() {
     const {data} = await listAlertThresholds();
@@ -154,35 +155,44 @@ function SectionHeader({title, action}: {title: string; action?: React.ReactNode
     );
 }
 
-// ── Create modal ──────────────────────────────────────────────────────────────
+// ── Create / edit modal ───────────────────────────────────────────────────────
 
-function CreateThresholdModal({
+function ThresholdDialog({
     scopes,
+    threshold,
     onClose,
-    onCreate,
+    onSaved,
 }: {
     scopes: AlertScopeTargetsResponse;
+    threshold?: AlertThreshold;
     onClose: () => void;
-    onCreate: (threshold: AlertThreshold) => void;
+    onSaved: (threshold: AlertThreshold) => void;
 }) {
+    const editing = threshold !== undefined;
     const [open, setOpen] = useState(true);
-    const [scopeType, setScopeType] = useState<"NODE" | "SERVER">(scopes.nodes.length > 0 ? "NODE" : "SERVER");
-    const [scopeId, setScopeId] = useState("");
-    const [metric, setMetric] = useState(METRICS[0]);
-    const [valueType, setValueType] = useState<"numeric" | "state">("numeric");
-    const [thresholdValue, setThresholdValue] = useState<string>("80");
-    const [thresholdState, setThresholdState] = useState("UNHEALTHY");
+    const [scopeType, setScopeType] = useState<"NODE" | "SERVER">(
+        threshold ? (threshold.scope_type === "NODE" ? "NODE" : "SERVER") : scopes.nodes.length > 0 ? "NODE" : "SERVER",
+    );
+    const [scopeId, setScopeId] = useState(threshold?.scope_id ?? "");
+    const [metric, setMetric] = useState(threshold?.metric ?? METRICS[0]);
+    const [valueType, setValueType] = useState<"numeric" | "state">(
+        threshold?.threshold_state != null ? "state" : "numeric",
+    );
+    const [thresholdValue, setThresholdValue] = useState(threshold?.threshold_value?.toString() ?? "80");
+    const [thresholdState, setThresholdState] = useState(threshold?.threshold_state ?? "UNHEALTHY");
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [channels, setChannels] = useState<NotificationChannelAttachableResponse[]>([]);
-    const [channelIds, setChannelIds] = useState<string[]>([]);
+    const [channelIds, setChannelIds] = useState<string[]>(threshold?.channels.map((channel) => channel.id) ?? []);
 
-    // `server_health` only exists per server; hide it when the caller has no server scope.
-    const metrics = scopes.servers.length > 0 ? METRICS : METRICS.filter((m) => m !== SERVER_HEALTH_METRIC);
+    // `server_health` only exists per server; hide it when the caller has no server scope or is
+    // editing a node threshold (the scope is immutable on edit).
+    const showServerHealth =
+        threshold?.scope_type !== "NODE" && (scopes.servers.length > 0 || threshold?.metric === SERVER_HEALTH_METRIC);
+    const metrics = showServerHealth ? METRICS : METRICS.filter((m) => m !== SERVER_HEALTH_METRIC);
 
     useEffect(() => {
         setChannels([]);
-        setChannelIds([]);
         if (!scopeId.trim()) return;
         let cancelled = false;
         void listAttachableNotificationChannels({query: {scope_type: scopeType, scope_id: scopeId}}).then(({data}) => {
@@ -196,6 +206,7 @@ function CreateThresholdModal({
     function handleScopeTypeChange(t: "NODE" | "SERVER") {
         setScopeType(t);
         setScopeId("");
+        setChannelIds([]);
         // server_health only exists per server; a node-scoped state threshold would never evaluate.
         if (t === "NODE" && metric === SERVER_HEALTH_METRIC) {
             setMetric(METRICS[0]);
@@ -203,14 +214,20 @@ function CreateThresholdModal({
         }
     }
 
+    function handleScopeIdChange(id: string) {
+        setScopeId(id);
+        setChannelIds([]);
+    }
+
     function handleMetricChange(m: string) {
         setMetric(m);
         if (m === SERVER_HEALTH_METRIC) {
             setValueType("state");
             setThresholdState("CRASH_LOOPED");
-            if (scopeType !== "SERVER") {
+            if (!editing && scopeType !== "SERVER") {
                 setScopeType("SERVER");
                 setScopeId("");
+                setChannelIds([]);
             }
         }
     }
@@ -223,22 +240,37 @@ function CreateThresholdModal({
     async function submit() {
         setSaving(true);
         setError(null);
-        const body: CreateRequest = {
-            scope_type: scopeType,
-            scope_id: scopeId.trim(),
-            metric,
-            ...(valueType === "numeric"
-                ? {threshold_value: parseFloat(thresholdValue)}
-                : {threshold_state: thresholdState}),
-            channel_ids: channelIds,
-        };
-        const {error, data} = await createAlertThreshold({body});
-        setSaving(false);
-        if (error || !data) {
-            setError(error?.message ?? "Failed to create threshold");
-            return;
+        const trigger =
+            valueType === "numeric" ? {threshold_value: parseFloat(thresholdValue)} : {threshold_state: thresholdState};
+        if (threshold) {
+            const body: UpdateRequest = {
+                metric,
+                ...trigger,
+                channel_ids: channelIds,
+            };
+            const {error, data} = await updateAlertThreshold({path: {id: threshold.id}, body});
+            setSaving(false);
+            if (error || !data) {
+                setError(error?.message ?? "Failed to update threshold");
+                return;
+            }
+            onSaved(data);
+        } else {
+            const body: CreateRequest = {
+                scope_type: scopeType,
+                scope_id: scopeId.trim(),
+                metric,
+                ...trigger,
+                channel_ids: channelIds,
+            };
+            const {error, data} = await createAlertThreshold({body});
+            setSaving(false);
+            if (error || !data) {
+                setError(error?.message ?? "Failed to create threshold");
+                return;
+            }
+            onSaved(data);
         }
-        onCreate(data);
         handleClose();
     }
 
@@ -246,7 +278,7 @@ function CreateThresholdModal({
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogContent className="w-full max-w-md">
                 <DialogHeader>
-                    <DialogTitle>New Alert Threshold</DialogTitle>
+                    <DialogTitle>{editing ? "Edit Alert Threshold" : "New Alert Threshold"}</DialogTitle>
                 </DialogHeader>
 
                 {error && <p className="text-xs text-error">{error}</p>}
@@ -261,6 +293,7 @@ function CreateThresholdModal({
                             fieldSize="sm"
                             className="w-full"
                             value={scopeType}
+                            disabled={editing}
                             onChange={(e) => handleScopeTypeChange(e.target.value as "NODE" | "SERVER")}
                         >
                             {scopes.nodes.length > 0 && <option value="NODE">Node</option>}
@@ -277,7 +310,8 @@ function CreateThresholdModal({
                             fieldSize="sm"
                             className="w-full"
                             value={scopeId}
-                            onChange={(e) => setScopeId(e.target.value)}
+                            disabled={editing}
+                            onChange={(e) => handleScopeIdChange(e.target.value)}
                         >
                             <option value="">- select -</option>
                             {(scopeType === "NODE" ? scopes.nodes : scopes.servers).map((item) => (
@@ -300,7 +334,10 @@ function CreateThresholdModal({
                             ) : (
                                 <div className="max-h-32 space-y-1 overflow-y-auto rounded border border-border bg-bg p-2">
                                     {channels.map((channel) => (
-                                        <label key={channel.id} className="flex items-center gap-2 text-xs text-text-primary">
+                                        <label
+                                            key={channel.id}
+                                            className="flex items-center gap-2 text-xs text-text-primary"
+                                        >
                                             <input
                                                 type="checkbox"
                                                 checked={channelIds.includes(channel.id)}
@@ -399,7 +436,8 @@ function CreateThresholdModal({
                                         ))}
                                     </SelectField>
                                     <p className="text-xs text-text-muted">
-                                        Fires when the server reports this status. Use CRASH_LOOPED to alert on a crash loop.
+                                        Fires when the server reports this status. Use CRASH_LOOPED to alert on a crash
+                                        loop.
                                     </p>
                                 </>
                             ) : (
@@ -426,7 +464,7 @@ function CreateThresholdModal({
                         disabled={saving || !scopeId.trim()}
                         className="rounded bg-accent px-4 py-1.5 font-heading text-xs font-bold tracking-wider text-on-accent uppercase transition-colors hover:bg-accent-bright disabled:opacity-50"
                     >
-                        {saving ? "Creating…" : "Create"}
+                        {saving ? (editing ? "Saving…" : "Creating…") : editing ? "Save" : "Create"}
                     </button>
                 </DialogFooter>
             </DialogContent>
@@ -449,7 +487,7 @@ export default function AlertsPage() {
     const [pageError, setPageError] = useState("");
     const [activeOnly, setActiveOnly] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
-    const [managingChannels, setManagingChannels] = useState<AlertThreshold | null>(null);
+    const [editingThreshold, setEditingThreshold] = useState<AlertThreshold | null>(null);
     const [deleteId, setDeleteId] = useState<string | null>(null);
     const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -558,11 +596,11 @@ export default function AlertsPage() {
                         t.can_manage ? (
                             <>
                                 <button
-                                    onClick={() => setManagingChannels(t)}
+                                    onClick={() => setEditingThreshold(t)}
                                     className="text-text-muted transition-colors hover:text-accent"
-                                    title="Edit channels"
+                                    title="Edit threshold"
                                 >
-                                    <Bell size={13} strokeWidth={2} />
+                                    <Pencil size={13} strokeWidth={2} />
                                 </button>
                                 <button
                                     onClick={() => void confirmDelete(t.id)}
@@ -612,20 +650,24 @@ export default function AlertsPage() {
             </div>
 
             {showCreate && (
-                <CreateThresholdModal
+                <ThresholdDialog
                     scopes={scopes}
                     onClose={() => setShowCreate(false)}
-                    onCreate={(t) => setThresholds((prev) => [t, ...prev])}
+                    onSaved={(t) => setThresholds((prev) => [t, ...prev])}
                 />
             )}
 
-            {managingChannels && (
-                <ThresholdChannelsDialog
-                    threshold={managingChannels}
-                    onSaved={(updated) =>
-                        setThresholds((prev) => prev.map((t) => (t.id === updated.id ? updated : t)))
-                    }
-                    onClose={() => setManagingChannels(null)}
+            {editingThreshold && (
+                <ThresholdDialog
+                    scopes={scopes}
+                    threshold={editingThreshold}
+                    onClose={() => setEditingThreshold(null)}
+                    onSaved={(updated) => {
+                        setThresholds((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+                        void listAlertEvents().then(({data}) => {
+                            if (data?.events) setEvents(data.events);
+                        });
+                    }}
                 />
             )}
         </div>

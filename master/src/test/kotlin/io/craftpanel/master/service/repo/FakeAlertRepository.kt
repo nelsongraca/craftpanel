@@ -11,19 +11,13 @@ class FakeAlertRepository : AlertRepository {
         val id: Uuid,
         val scopeType: String,
         val scopeId: Uuid,
-        val metric: String,
+        var metric: String,
         var thresholdValue: Double?,
         var thresholdState: String?,
-        val createdAt: String = "2025-01-01T00:00:00Z",
+        val createdAt: String = "2025-01-01T00:00:00Z"
     )
 
-    data class MutableEvent(
-        val id: Uuid,
-        val thresholdId: Uuid,
-        val firedAt: String,
-        var resolvedAt: String?,
-        val message: String,
-    )
+    data class MutableEvent(val id: Uuid, val thresholdId: Uuid, val firedAt: String, var resolvedAt: String?, val message: String)
 
     override fun listThresholds(scopeType: String?, scopeId: Uuid?): List<AlertThresholdRow> =
         thresholds.values.filter { t -> (scopeType == null || t.scopeType == scopeType) && (scopeId == null || t.scopeId == scopeId) }
@@ -37,8 +31,17 @@ class FakeAlertRepository : AlertRepository {
     }
 
     override fun findThresholdById(id: Uuid): AlertThresholdRow? = thresholds[id]?.toRow()
+    override fun updateThreshold(id: Uuid, metric: String, thresholdValue: Double?, thresholdState: String?): AlertThresholdRow? {
+        val existing = thresholds[id] ?: return null
+        existing.metric = metric
+        existing.thresholdValue = thresholdValue
+        existing.thresholdState = thresholdState
+        return existing.toRow()
+    }
+
     override fun deleteThreshold(id: Uuid) {
-        thresholds.remove(id); events.removeAll { it.thresholdId == id }
+        thresholds.remove(id)
+        events.removeAll { it.thresholdId == id }
     }
 
     override fun listEvents(thresholdIds: List<Uuid>?, activeOnly: Boolean): List<AlertEventRow> =

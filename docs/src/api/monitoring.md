@@ -6,8 +6,9 @@ Base path: `/api/alerts`
 |--------|------------------------------------|-------------------------------------------|----------------------------------------------|
 | GET    | `/alerts/thresholds`               | `server.alerts` (scoped) or `node.alerts` | List alert thresholds visible to the caller   |
 | POST   | `/alerts/thresholds`               | `server.alerts` (scoped) or `node.alerts` | Create an alert threshold                     |
-| DELETE | `/alerts/thresholds/{id}`          | `server.alerts` (scoped) or `node.alerts` | Delete a threshold                            |
+| PATCH  | `/alerts/thresholds/{id}`          | `server.alerts` (scoped) or `node.alerts` | Update a threshold's metric, trigger, and optionally channels |
 | PATCH  | `/alerts/thresholds/{id}/channels` | `server.alerts` (scoped) or `node.alerts` | Replace the threshold's notification channels |
+| DELETE | `/alerts/thresholds/{id}`          | `server.alerts` (scoped) or `node.alerts` | Delete a threshold                            |
 | GET    | `/alerts/events`                   | `server.alerts` (scoped) or `node.alerts` | List visible alert events                     |
 | GET    | `/alerts/scopes`                   | `server.alerts` (scoped) or `node.alerts` | List nodes/servers the caller can configure   |
 
@@ -103,6 +104,28 @@ Fires when the metric equals the specified state string.
 **Response `201`:** threshold object.
 
 **Errors:** `422` if both or neither of `threshold_value` and `threshold_state` are provided; `403` if the caller lacks alert access to the target scope.
+
+---
+
+## `PATCH /alerts/thresholds/{id}`
+
+Updates the threshold's metric and trigger, and optionally its attached channels. The threshold's
+scope/target is immutable; delete and recreate it to move it to another node or server.
+
+```json
+{
+  "metric": "ram_percent",
+  "threshold_value": 90,
+  "channel_ids": ["<channel-uuid>"]
+}
+```
+
+Exactly one of `threshold_value` or `threshold_state` must be provided. Switching between numeric and
+state triggers is allowed. Omit `channel_ids` (or send `null`) to leave attached channels unchanged;
+send `[]` to detach all. If the metric or trigger changes, any open event for the threshold is
+resolved.
+
+**Response `200`:** the updated threshold, including `channels`.
 
 ---
 

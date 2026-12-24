@@ -19,7 +19,7 @@ vi.mock("@/lib/generated/sdk.gen", () => ({
     testNotificationChannel: vi.fn(),
     createNotificationChannel: vi.fn(),
     updateNotificationChannel: vi.fn(),
-    updateAlertThresholdChannels: vi.fn(),
+    updateAlertThreshold: vi.fn(),
 }));
 
 vi.mock("@/lib/ws-context", () => ({
@@ -27,9 +27,16 @@ vi.mock("@/lib/ws-context", () => ({
 }));
 
 import {
-    listAlertThresholds, listAlertEvents, listAlertScopes, createAlertThreshold, deleteAlertThreshold,
-    listAttachableNotificationChannels, listNotificationChannels, listNotificationChannelScopes,
-    createNotificationChannel, updateAlertThresholdChannels,
+    listAlertThresholds,
+    listAlertEvents,
+    listAlertScopes,
+    createAlertThreshold,
+    deleteAlertThreshold,
+    listAttachableNotificationChannels,
+    listNotificationChannels,
+    listNotificationChannelScopes,
+    createNotificationChannel,
+    updateAlertThreshold,
 } from "@/lib/generated/sdk.gen";
 import type {AlertScopeTargetsResponse} from "@/lib/generated/types.gen";
 import AlertsPage from "../page";
@@ -62,7 +69,7 @@ function event(overrides: Record<string, unknown> = {}): Record<string, unknown>
     };
 }
 
-function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
+function deferred<T>(): {promise: Promise<T>; resolve: (v: T) => void} {
     let resolve!: (v: T) => void;
     const promise = new Promise<T>((r) => {
         resolve = r;
@@ -96,7 +103,7 @@ async function renderWith(
     vi.mocked(listNotificationChannels).mockResolvedValue({data: {channels: c}} as never);
     vi.mocked(listNotificationChannelScopes).mockResolvedValue({data: cs} as never);
 
-    const result = render(<AlertsPage/>);
+    const result = render(<AlertsPage />);
 
     await waitFor(() => {
         expect(screen.queryAllByText("Loading…").length).toBe(0);
@@ -112,7 +119,7 @@ describe("AlertsPage", () => {
 
     describe("Loading state", () => {
         it("shows Loading… in both tables while data is loading", async () => {
-            const def = deferred<{ data: { thresholds: Record<string, unknown>[] } }>();
+            const def = deferred<{data: {thresholds: Record<string, unknown>[]}}>();
             vi.mocked(listAlertThresholds).mockReturnValue(def.promise as never);
             vi.mocked(listAlertEvents).mockResolvedValue({data: {events: []}} as never);
             vi.mocked(listAlertScopes).mockResolvedValue({data: {nodes: [], servers: []}} as never);
@@ -120,7 +127,7 @@ describe("AlertsPage", () => {
             vi.mocked(listNotificationChannels).mockResolvedValue({data: {channels: []}} as never);
             vi.mocked(listNotificationChannelScopes).mockReturnValue(new Promise(() => {}) as never);
 
-            render(<AlertsPage/>);
+            render(<AlertsPage />);
 
             expect(screen.getAllByText("Loading…").length).toBe(3);
 
@@ -213,18 +220,14 @@ describe("AlertsPage", () => {
             await user.click(screen.getAllByTitle("Delete threshold")[0]);
 
             await waitFor(() => {
-                expect(
-                    screen.getByText("Cannot delete threshold in use"),
-                ).toBeInTheDocument();
+                expect(screen.getByText("Cannot delete threshold in use")).toBeInTheDocument();
             });
 
             const closeBtn = screen.getByRole("button", {name: "Dismiss"});
             await user.click(closeBtn);
 
             await waitFor(() => {
-                expect(
-                    screen.queryByText("Cannot delete threshold in use"),
-                ).not.toBeInTheDocument();
+                expect(screen.queryByText("Cannot delete threshold in use")).not.toBeInTheDocument();
             });
         });
 
@@ -234,6 +237,7 @@ describe("AlertsPage", () => {
                 events: [],
             });
             expect(screen.queryByTitle("Delete threshold")).not.toBeInTheDocument();
+            expect(screen.queryByTitle("Edit threshold")).not.toBeInTheDocument();
         });
     });
 
@@ -313,9 +317,7 @@ describe("AlertsPage", () => {
                 events: [event({id: "ev-1", message: "Old event"})],
             });
 
-            const firedHandler = subscribeMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "alert.fired",
-            )?.[1];
+            const firedHandler = subscribeMock.mock.calls.find((c: unknown[]) => c[0] === "alert.fired")?.[1];
             expect(firedHandler).toBeDefined();
 
             act(() => {
@@ -340,9 +342,7 @@ describe("AlertsPage", () => {
 
             expect(screen.getAllByText("Active").length).toBeGreaterThanOrEqual(1);
 
-            const resolvedHandler = subscribeMock.mock.calls.find(
-                (c: unknown[]) => c[0] === "alert.resolved",
-            )?.[1];
+            const resolvedHandler = subscribeMock.mock.calls.find((c: unknown[]) => c[0] === "alert.resolved")?.[1];
             expect(resolvedHandler).toBeDefined();
 
             act(() => {
@@ -483,43 +483,106 @@ describe("AlertsPage", () => {
     describe("Notification channels", () => {
         it("renders channel chips on a threshold row", async () => {
             await renderWith({
-                thresholds: [
-                    threshold({channels: [{id: "ch-1", name: "Ops", type: "DISCORD"}]}),
-                ],
+                thresholds: [threshold({channels: [{id: "ch-1", name: "Ops", type: "DISCORD"}]})],
                 events: [],
             });
 
             expect(screen.getAllByText("Ops").length).toBeGreaterThan(0);
         });
 
-        it("opens the threshold channel picker and saves the selection", async () => {
+        it("opens the edit dialog prefilled and saves threshold and channel changes", async () => {
             const updated = threshold({
-                channels: [{id: "ch-1", name: "Ops", type: "DISCORD"}],
+                metric: "ram_percent",
+                threshold_value: 90,
+                channels: [
+                    {id: "ch-1", name: "Ops", type: "DISCORD"},
+                    {id: "ch-2", name: "Alerts", type: "GENERIC"},
+                ],
             });
-            vi.mocked(updateAlertThresholdChannels).mockResolvedValue({data: updated} as never);
+            vi.mocked(updateAlertThreshold).mockResolvedValue({data: updated} as never);
+
+            await renderWith({
+                thresholds: [
+                    threshold({
+                        channels: [{id: "ch-1", name: "Ops", type: "DISCORD"}],
+                    }),
+                ],
+                events: [],
+                scopes: {nodes: [{id: "node-1", display_name: "Node 1"}], servers: []},
+                attachable: [
+                    {id: "ch-1", name: "Ops", type: "DISCORD"},
+                    {id: "ch-2", name: "Alerts", type: "GENERIC"},
+                ],
+            });
+
+            const user = userEvent.setup();
+            await user.click(screen.getAllByTitle("Edit threshold")[0]);
+
+            await waitFor(() => {
+                expect(screen.getByText("Edit Alert Threshold")).toBeInTheDocument();
+            });
+
+            expect(screen.getByRole("spinbutton")).toHaveValue(80);
+            const metricSelect = screen.getAllByRole("combobox")[2];
+            await selectComboboxOption(user, metricSelect, "ram_percent");
+
+            const valueInput = screen.getByRole("spinbutton");
+            await user.clear(valueInput);
+            await user.type(valueInput, "90");
+
+            const checkboxes = screen.getAllByRole("checkbox");
+            expect(checkboxes[0]).toBeChecked();
+            await user.click(checkboxes[1]);
+            await user.click(screen.getByRole("button", {name: "Save"}));
+
+            await waitFor(() => {
+                expect(updateAlertThreshold).toHaveBeenCalledWith({
+                    path: {id: "th-1"},
+                    body: {
+                        metric: "ram_percent",
+                        threshold_value: 90,
+                        channel_ids: ["ch-1", "ch-2"],
+                    },
+                });
+            });
+
+            expect(screen.getAllByText("> 90").length).toBeGreaterThanOrEqual(1);
+        });
+
+        it("edit dialog can switch a numeric threshold to a state trigger", async () => {
+            const updated = threshold({
+                metric: "cpu_percent",
+                threshold_value: null,
+                threshold_state: "UNHEALTHY",
+            });
+            vi.mocked(updateAlertThreshold).mockResolvedValue({data: updated} as never);
 
             await renderWith({
                 thresholds: [threshold()],
                 events: [],
-                attachable: [{id: "ch-1", name: "Ops", type: "DISCORD"}],
+                scopes: {nodes: [{id: "node-1", display_name: "Node 1"}], servers: []},
             });
 
             const user = userEvent.setup();
-            await user.click(screen.getAllByTitle("Edit channels")[0]);
-
+            await user.click(screen.getAllByTitle("Edit threshold")[0]);
             await waitFor(() => {
-                expect(screen.getByText("Channels — Node 1")).toBeInTheDocument();
+                expect(screen.getByText("Edit Alert Threshold")).toBeInTheDocument();
             });
 
-            await user.click(screen.getByRole("checkbox"));
+            await user.click(screen.getByRole("button", {name: "state"}));
             await user.click(screen.getByRole("button", {name: "Save"}));
 
             await waitFor(() => {
-                expect(updateAlertThresholdChannels).toHaveBeenCalledWith({
+                expect(updateAlertThreshold).toHaveBeenCalledWith({
                     path: {id: "th-1"},
-                    body: {channel_ids: ["ch-1"]},
+                    body: {
+                        metric: "cpu_percent",
+                        threshold_state: "UNHEALTHY",
+                        channel_ids: [],
+                    },
                 });
             });
+            expect(screen.getAllByText("= UNHEALTHY").length).toBeGreaterThanOrEqual(1);
         });
 
         it("lists manageable channels and creates a new one with scopes", async () => {
@@ -582,9 +645,7 @@ describe("AlertsPage", () => {
                 events: [],
                 scopes: {nodes: [{id: "n1", display_name: "Node 1"}], servers: []},
             });
-            expect(
-                screen.getByRole("button", {name: /New Threshold/i}),
-            ).toBeInTheDocument();
+            expect(screen.getByRole("button", {name: /New Threshold/i})).toBeInTheDocument();
         });
 
         it("hides New Threshold button when no scopes are manageable", async () => {
@@ -593,9 +654,7 @@ describe("AlertsPage", () => {
                 events: [],
                 scopes: {nodes: [], servers: []},
             });
-            expect(
-                screen.queryByRole("button", {name: /New Threshold/i}),
-            ).not.toBeInTheDocument();
+            expect(screen.queryByRole("button", {name: /New Threshold/i})).not.toBeInTheDocument();
         });
     });
 });

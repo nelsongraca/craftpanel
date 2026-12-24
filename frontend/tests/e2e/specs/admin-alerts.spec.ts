@@ -44,18 +44,40 @@ test("creates a threshold", async ({page, network}) => {
             HttpResponse.json({
                 thresholds: created
                     ? [
-                          {id: "threshold-new", scope_type: "NODE", scope_id: "node-1", scope_name: "node-1", can_manage: true, metric: "cpu_percent", threshold_value: 80, threshold_state: null, created_at: "2025-01-03T00:00:00Z", channels: []},
+                          {
+                              id: "threshold-new",
+                              scope_type: "NODE",
+                              scope_id: "node-1",
+                              scope_name: "node-1",
+                              can_manage: true,
+                              metric: "cpu_percent",
+                              threshold_value: 80,
+                              threshold_state: null,
+                              created_at: "2025-01-03T00:00:00Z",
+                              channels: [],
+                          },
                       ]
                     : [],
-            })
+            }),
         ),
         http.post("/api/alerts/thresholds", () => {
             created = true;
             return HttpResponse.json(
-                {id: "threshold-new", scope_type: "NODE", scope_id: "node-1", scope_name: "node-1", can_manage: true, metric: "cpu_percent", threshold_value: 80, threshold_state: null, created_at: "2025-01-03T00:00:00Z", channels: []},
-                {status: 201}
+                {
+                    id: "threshold-new",
+                    scope_type: "NODE",
+                    scope_id: "node-1",
+                    scope_name: "node-1",
+                    can_manage: true,
+                    metric: "cpu_percent",
+                    threshold_value: 80,
+                    threshold_state: null,
+                    created_at: "2025-01-03T00:00:00Z",
+                    channels: [],
+                },
+                {status: 201},
             );
-        })
+        }),
     );
 
     await page.goto("/alerts");
@@ -70,6 +92,22 @@ test("creates a threshold", async ({page, network}) => {
     await expect(table(page).getByText("cpu_percent", {exact: true})).toBeVisible();
 });
 
+test("edits a threshold", async ({page}) => {
+    await page.goto("/alerts");
+    await page.getByTitle("Edit threshold").first().click();
+
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Edit Alert Threshold")).toBeVisible();
+
+    const valueInput = dialog.getByRole("spinbutton");
+    await expect(valueInput).toHaveValue("90");
+    await valueInput.fill("95");
+    await dialog.getByRole("button", {name: "Save", exact: true}).click();
+
+    await expect(dialog).not.toBeVisible();
+    await expect(table(page).getByText("> 95")).toBeVisible();
+});
+
 test("deletes a threshold", async ({page, network}) => {
     let deleted = false;
     network.use(
@@ -77,13 +115,26 @@ test("deletes a threshold", async ({page, network}) => {
             HttpResponse.json({
                 thresholds: deleted
                     ? []
-                    : [{id: "threshold-1", scope_type: "NODE", scope_id: "node-1", scope_name: "node-1", can_manage: true, metric: "cpu_percent", threshold_value: 90, threshold_state: null, created_at: "2025-01-01T00:00:00Z", channels: []}],
-            })
+                    : [
+                          {
+                              id: "threshold-1",
+                              scope_type: "NODE",
+                              scope_id: "node-1",
+                              scope_name: "node-1",
+                              can_manage: true,
+                              metric: "cpu_percent",
+                              threshold_value: 90,
+                              threshold_state: null,
+                              created_at: "2025-01-01T00:00:00Z",
+                              channels: [],
+                          },
+                      ],
+            }),
         ),
         http.delete("/api/alerts/thresholds/:id", () => {
             deleted = true;
             return new HttpResponse(null, {status: 204});
-        })
+        }),
     );
 
     await page.goto("/alerts");

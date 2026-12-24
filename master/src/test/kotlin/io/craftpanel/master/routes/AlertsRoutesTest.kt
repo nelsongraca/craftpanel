@@ -626,6 +626,155 @@ class AlertsRoutesTest :
             }
         }
 
+        // ── Update threshold ─────────────────────────────────────────────────────
+
+        test("update threshold changes metric, trigger, and channels") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val userId = createUser("update@example.com")
+                assignGlobalGroup(userId, "Super Admin")
+                val node = createNode()
+                val channel = createChannel("ops", "NODE", node)
+                val thresholdId = createThresholdRow("NODE", node)
+                val token = tokenFor(userId)
+
+                val res = client.patch("/api/alerts/thresholds/$thresholdId") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"metric":"ram_percent","threshold_value":92.5,"channel_ids":["$channel"]}""")
+                }
+                res.status shouldBe HttpStatusCode.OK
+                val body = res.body<JsonObject>()
+                body["metric"]!!.jsonPrimitive.content shouldBe "ram_percent"
+                body["threshold_value"]!!.jsonPrimitive.content.toDouble() shouldBe 92.5
+                (body["channels"] as JsonArray).single().jsonObject["name"]!!.jsonPrimitive.content shouldBe "ops"
+
+                val preserved = client.patch("/api/alerts/thresholds/$thresholdId") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"metric":"ram_percent","threshold_value":95.0}""")
+                }
+                preserved.status shouldBe HttpStatusCode.OK
+                (preserved.body<JsonObject>()["channels"] as JsonArray).single().jsonObject["id"]!!.jsonPrimitive.content shouldBe channel.toString()
+
+                val cleared = client.patch("/api/alerts/thresholds/$thresholdId") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"metric":"ram_percent","threshold_value":95.0,"channel_ids":[]}""")
+                }
+                cleared.status shouldBe HttpStatusCode.OK
+                (cleared.body<JsonObject>()["channels"] as JsonArray).size shouldBe 0
+            }
+        }
+
+        test("update threshold can switch between numeric and state triggers") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val userId = createUser("switch@example.com")
+                assignGlobalGroup(userId, "Super Admin")
+                val node = createNode()
+                val server = createServer(node, null, "alpha")
+                val thresholdId = createThresholdRow("SERVER", server)
+                val token = tokenFor(userId)
+
+                val stateRes = client.patch("/api/alerts/thresholds/$thresholdId") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"metric":"server_health","threshold_state":"UNHEALTHY"}""")
+                }
+                stateRes.status shouldBe HttpStatusCode.OK
+                val stateBody = stateRes.body<JsonObject>()
+                stateBody["threshold_state"]!!.jsonPrimitive.content shouldBe "UNHEALTHY"
+                (stateBody["threshold_value"] == null || stateBody["threshold_value"] is JsonNull) shouldBe true
+
+                val numericRes = client.patch("/api/alerts/thresholds/$thresholdId") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"metric":"cpu_percent","threshold_value":70.0}""")
+                }
+                numericRes.status shouldBe HttpStatusCode.OK
+                val numericBody = numericRes.body<JsonObject>()
+                numericBody["metric"]!!.jsonPrimitive.content shouldBe "cpu_percent"
+                numericBody["threshold_value"]!!.jsonPrimitive.content.toDouble() shouldBe 70.0
+                (numericBody["threshold_state"] == null || numericBody["threshold_state"] is JsonNull) shouldBe true
+            }
+        }
+
+        test("update threshold rejects invalid triggers") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val userId = createUser("invalid@example.com")
+                assignGlobalGroup(userId, "Super Admin")
+                val node = createNode()
+                val thresholdId = createThresholdRow("NODE", node)
+                val token = tokenFor(userId)
+
+                client.patch("/api/alerts/thresholds/$thresholdId") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"metric":"cpu_percent"}""")
+                }.status shouldBe HttpStatusCode.UnprocessableEntity
+
+                client.patch("/api/alerts/thresholds/$thresholdId") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"metric":"cpu_percent","threshold_value":80.0,"threshold_state":"UNHEALTHY"}""")
+                }.status shouldBe HttpStatusCode.UnprocessableEntity
+            }
+        }
+
+        test("update threshold resolves open events when the trigger changes") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val userId = createUser("resolve@example.com")
+                assignGlobalGroup(userId, "Super Admin")
+                val node = createNode()
+                val thresholdId = createThresholdRow("NODE", node)
+                createEventRow(thresholdId, "open event")
+                val token = tokenFor(userId)
+
+                val res = client.patch("/api/alerts/thresholds/$thresholdId") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"metric":"ram_percent","threshold_value":85.0}""")
+                }
+                res.status shouldBe HttpStatusCode.OK
+
+                transaction {
+                    val open = AlertEvents.selectAll()
+                        .where { AlertEvents.thresholdId eq thresholdId }
+                        .single()
+                    (open[AlertEvents.resolvedAt] != null) shouldBe true
+                }
+            }
+        }
+
+        test("update threshold enforces scoped permissions") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val node = createNode()
+                val network = createNetwork("net")
+                val serverA = createServer(node, network, "alpha")
+                val serverB = createServer(node, network, "beta")
+                val thresholdB = createThresholdRow("SERVER", serverB)
+
+                val userId = createUser("scoped-update@example.com")
+                assignGroup(userId, "Server Admin", "SERVER", serverA)
+                val token = tokenFor(userId)
+
+                client.patch("/api/alerts/thresholds/$thresholdB") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"metric":"ram_percent","threshold_value":85.0}""")
+                }.status shouldBe HttpStatusCode.Forbidden
+            }
+        }
+
         test("users with no alert permission get 403 from scopes") {
             testApplication {
                 testApp { _ -> configureAlertsTest() }

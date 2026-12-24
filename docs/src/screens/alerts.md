@@ -7,6 +7,9 @@ notifications from **Account → Notifications**, and through notification chann
 each threshold (Discord, Slack, Gotify, ntfy, or a generic webhook). Channels are managed on this page
 in the **Notification Channels** section. See [Notifications](../data-model/notifications.md).
 
+Thresholds can be edited in place: the scope/target is fixed, while the metric, trigger, and attached
+channels can be changed. Editing the metric or trigger resolves any active event for that threshold.
+
 Visibility is scoped: `server.alerts` (global, network, or server) controls server thresholds/events,
 and global `node.alerts` controls node thresholds/events. `system.nodes` does not grant alert access.
 Managing channels additionally requires `server.notifications` (scopeable) or global-only

@@ -8,6 +8,7 @@ import io.craftpanel.master.service.repo.*
 import io.craftpanel.master.service.repo.impl.*
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 @Serializable
@@ -48,6 +49,14 @@ data class CreateAlertThresholdRequest(
 
 @Serializable
 data class UpdateAlertThresholdChannelsRequest(@SerialName("channel_ids") val channelIds: List<String>? = null)
+
+@Serializable
+data class UpdateAlertThresholdRequest(
+    val metric: String,
+    @SerialName("threshold_value") val thresholdValue: Double? = null,
+    @SerialName("threshold_state") val thresholdState: String? = null,
+    @SerialName("channel_ids") val channelIds: List<String>? = null
+)
 
 @Serializable
 data class AlertScopeNode(val id: String, @SerialName("display_name") val displayName: String)
@@ -120,6 +129,31 @@ class AlertService(
             scopeName = scopeName(row.scopeType, row.scopeId, namesForNodes(listOf(row)), namesForServers(listOf(row))),
             canManage = true,
             channels = channelsByThreshold(listOf(row.id))[row.id].orEmpty()
+        )
+    }
+
+    fun updateThreshold(userId: Uuid, id: Uuid, req: UpdateAlertThresholdRequest): AlertThresholdResponse {
+        val row = alertRepository.findThresholdById(id) ?: throw NotFoundException("Threshold not found")
+        val access = access(userId)
+        if (!access.canRead(row.scopeType, row.scopeId)) throw ForbiddenException("Insufficient alert permissions for this threshold")
+        if ((req.thresholdValue == null) == (req.thresholdState == null)) {
+            throw UnprocessableException("Exactly one of threshold_value or threshold_state must be provided")
+        }
+        val scopeType = ScopeType.valueOf(row.scopeType)
+        val channelIds = req.channelIds?.let { raw ->
+            parseChannelIds(raw).also { validateChannels(scopeType, row.scopeId, it) }
+        }
+        val triggerChanged = row.metric != req.metric ||
+            row.thresholdValue != req.thresholdValue ||
+            row.thresholdState != req.thresholdState
+        val updated = alertRepository.updateThreshold(id, req.metric, req.thresholdValue, req.thresholdState)
+            ?: throw NotFoundException("Threshold not found")
+        if (triggerChanged) alertRepository.resolveEventsForThreshold(id, Clock.System.now())
+        if (channelIds != null) thresholdChannelRepository.replaceForThreshold(id, channelIds)
+        return updated.toResponse(
+            scopeName = scopeName(updated.scopeType, updated.scopeId, namesForNodes(listOf(updated)), namesForServers(listOf(updated))),
+            canManage = true,
+            channels = channelsByThreshold(listOf(id))[id].orEmpty()
         )
     }
 
