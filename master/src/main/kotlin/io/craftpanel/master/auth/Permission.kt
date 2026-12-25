@@ -43,6 +43,17 @@ enum class Permission(val node: String) {
     override fun toString(): String = node
 }
 
+/** Whether a stored grant node covers this required permission (wildcards only, additive). */
+fun Permission.isGrantedBy(granted: String): Boolean {
+    if (granted == "*") return true
+    if (granted == node) return true
+    if (granted.endsWith(".*")) {
+        val prefix = granted.dropLast(2)
+        return node.startsWith("$prefix.")
+    }
+    return false
+}
+
 @Serializable
 enum class ScopeType {
 

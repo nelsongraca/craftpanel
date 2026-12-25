@@ -44,7 +44,8 @@ class AssignmentsRoutesTest :
                     userRepository = UserRepositoryImpl(),
                     groupRepository = GroupRepositoryImpl(),
                     serverRepository = repos.serverRepository,
-                    networkRepository = NetworkRepositoryImpl()
+                    networkRepository = NetworkRepositoryImpl(),
+                    accessResolver = testAccessResolver()
                 )
             )
         }

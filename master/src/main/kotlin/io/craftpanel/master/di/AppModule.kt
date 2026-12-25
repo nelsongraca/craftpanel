@@ -168,9 +168,11 @@ val appModule = module {
     single<VapidKeyRepository> { VapidKeyRepositoryImpl() }
     single { VapidKeyProvider(get<AppConfig>().push, get(), get(), get()) }
     single<PushTransport> { WebPushTransport(get()) }
-    single { AlertAudienceResolver(get()) }
-    single { WebPushSender(get(), get(), get(), get(named("notificationJson"))) }
+    single { AlertAudienceResolver(get(), get()) }
+    single { WebPushSender(get(), get(), get(), get(), get(named("notificationJson"))) }
     single { AlertContextFactory(get(), get(), get()) }
+    single { AlertAccessResolver(get()) }
+    single { NotificationChannelAccessResolver(get()) }
     single { ChannelProviders() }
     single { NotificationChannelSender(get(), get(named("notificationJson")), get(named("notificationHttpClient")), providers = get()) }
     single { ThresholdChannelRouter(get(), get(), get()) }
@@ -183,7 +185,19 @@ val appModule = module {
         ).also { it.start(get(named("appScope"))) }
     }
     single { PushSubscriptionService(get()) }
-    single { NotificationChannelService(get(), get(), get(), get(), get(), get(), providers = get()) }
+    single {
+        NotificationChannelService(
+            channelRepository = get(),
+            networkRepository = get(),
+            serverRepository = get(),
+            nodeRepository = get(),
+            cipher = get(),
+            router = get(),
+            channelAccessResolver = get(),
+            alertAccessResolver = get(),
+            providers = get()
+        )
+    }
 
     // Bounded time-series: prunes status history + metrics past `metric_retention_days`.
     single(createdAtStart = true) {
@@ -196,7 +210,14 @@ val appModule = module {
     }
 
     // Auth
-    single { PermissionResolver }
+    single<AccessResolver> {
+        GrantIndexAccessResolver(
+            userRepository = get(),
+            groupRepository = get(),
+            serverRepository = get(),
+            networkRepository = get()
+        )
+    }
     single { JwtManager(get<AppConfig>().jwt) }
     single { RefreshTokenService(userRepository = get()) }
     single { TrustedDeviceService(userRepository = get()) }
@@ -205,9 +226,9 @@ val appModule = module {
     single { TotpService(cipher = get()) }
 
     // Domain services
-    single { UserService(userRepository = get()) }
-    single { GroupService(groupRepository = get()) }
-    single { AssignmentService(userRepository = get(), groupRepository = get(), serverRepository = get(), networkRepository = get()) }
+    single { UserService(userRepository = get(), accessResolver = get()) }
+    single { GroupService(groupRepository = get(), accessResolver = get()) }
+    single { AssignmentService(userRepository = get(), groupRepository = get(), serverRepository = get(), networkRepository = get(), accessResolver = get()) }
     single {
         SystemService(
             settingsRepository = get(),
@@ -232,7 +253,16 @@ val appModule = module {
             groupRepository = get()
         )
     }
-    single { AlertService(alertRepository = get(), nodeRepository = get(), serverRepository = get(), channelRepository = get(), thresholdChannelRepository = get()) }
+    single {
+        AlertService(
+            alertRepository = get(),
+            nodeRepository = get(),
+            serverRepository = get(),
+            channelRepository = get(),
+            thresholdChannelRepository = get(),
+            alertAccessResolver = get()
+        )
+    }
     single { ModService(modRepository = get(), serverRepository = get()) }
     single { ClientPackService(serverRepository = get(), modRepository = get(), envVarsRepository = get()) }
 

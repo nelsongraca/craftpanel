@@ -4,6 +4,7 @@ import io.craftpanel.master.TestDatabase
 import io.craftpanel.master.config.JwtConfig
 import io.craftpanel.master.database.schema.*
 import io.craftpanel.master.service.*
+import io.craftpanel.master.testAccessResolver
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.*
@@ -37,6 +38,7 @@ class RouteAuthorizationTest :
         }
 
         fun Application.configureTest() {
+            installAccessResolver(testAccessResolver())
             install(StatusPages) {
                 exception<NotFoundException> { call, ex -> call.respond(HttpStatusCode.NotFound, ex.message ?: "Not found") }
                 exception<ForbiddenException> { call, ex -> call.respond(HttpStatusCode.Forbidden, ex.message ?: "Forbidden") }

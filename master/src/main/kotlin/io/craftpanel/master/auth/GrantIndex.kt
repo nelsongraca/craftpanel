@@ -18,8 +18,8 @@ data class ScopeSet(val global: Boolean, val serverIds: Set<Uuid>, val networkId
  * Every scope may carry several groups (a user can hold two SERVER-scoped groups on the same
  * server); the union is over all of them.
  *
- * Callers with different data paths share this: `PermissionResolver` builds it from schema queries,
- * the visibility resolvers build it from `UserRepository`/`GroupRepository`.
+ * Callers with different data paths share this: `GrantIndexAccessResolver` loads it through
+ * [loadGrantIndex], and the visibility resolvers use the same loader.
  */
 data class GrantIndex(val globalGroupIds: Set<Uuid>, val serverGroupIds: Map<Uuid, Set<Uuid>>, val networkGroupIds: Map<Uuid, Set<Uuid>>, val groupPermissions: Map<Uuid, Set<String>>) {
 
@@ -41,7 +41,7 @@ data class GrantIndex(val globalGroupIds: Set<Uuid>, val serverGroupIds: Map<Uui
         networkIds = networkGroupIds.filterValues { groups -> groups.any { grants(it, permission) } }.keys
     )
 
-    private fun grants(groupId: Uuid, permission: Permission): Boolean = groupPermissions[groupId].orEmpty().any { PermissionResolver.grants(it, permission) }
+    private fun grants(groupId: Uuid, permission: Permission): Boolean = groupPermissions[groupId].orEmpty().any { permission.isGrantedBy(it) }
 
     companion object {
 

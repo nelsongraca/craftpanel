@@ -2,7 +2,6 @@ package io.craftpanel.master.routes
 
 import io.craftpanel.master.*
 import io.craftpanel.master.auth.JwtManager
-import io.craftpanel.master.auth.PermissionResolver
 import io.craftpanel.master.auth.TokenClaims
 import io.craftpanel.master.auth.WsAuthorization
 import io.craftpanel.master.auth.WsTicketService
@@ -71,7 +70,7 @@ class MigrationsRoutesTest :
         val wsTicketService = WsTicketService()
 
         fun Route.configureMigrationsTest(svc: MigrationService) {
-            migrationsRoutes(svc, WsAuthorization(wsTicketService, PermissionResolver))
+            migrationsRoutes(svc, WsAuthorization(wsTicketService, testAccessResolver()))
         }
 
         fun createUserJwt(groupName: String): Pair<Uuid, String> {

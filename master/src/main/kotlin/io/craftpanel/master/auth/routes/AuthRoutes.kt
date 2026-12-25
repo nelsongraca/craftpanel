@@ -708,25 +708,26 @@ fun Route.authRoutes(
                         return@get
                     }
 
-                val permissions = PermissionResolver.resolve(userId)
+                val accessResolver = call.accessResolver()
+                val permissions = accessResolver.permissionsFor(userId)
                     .toList()
                     .sorted()
 
-                val serverPermissions = PermissionResolver.serverPermissions(userId)
+                val serverPermissions = accessResolver.serverPermissions(userId)
                     .mapKeys { it.key.toString() }
                     .mapValues { (_, perms) ->
                         perms.toList()
                             .sorted()
                     }
 
-                val networkPermissions = PermissionResolver.networkPermissions(userId)
+                val networkPermissions = accessResolver.networkPermissions(userId)
                     .mapKeys { it.key.toString() }
                     .mapValues { (_, perms) ->
                         perms.toList()
                             .sorted()
                     }
 
-                val alertAccess = AlertAccessResolver.resolve(userId)
+                val alertAccess = AlertAccessResolver(accessResolver).resolve(userId)
 
                 call.respond(
                     MeResponse(

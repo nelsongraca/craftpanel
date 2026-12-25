@@ -74,7 +74,8 @@ class AlertService(
     private val nodeRepository: NodeRepository,
     private val serverRepository: ServerRepository,
     private val channelRepository: NotificationChannelRepository,
-    private val thresholdChannelRepository: AlertThresholdChannelRepository
+    private val thresholdChannelRepository: AlertThresholdChannelRepository,
+    private val alertAccessResolver: AlertAccessResolver
 ) {
 
     fun listThresholds(userId: Uuid, scopeType: String?, scopeId: Uuid?): List<AlertThresholdResponse> {
@@ -248,7 +249,7 @@ class AlertService(
     }
 
     private fun access(userId: Uuid): AlertAccessResolver.AlertAccess {
-        val access = AlertAccessResolver.resolve(userId)
+        val access = alertAccessResolver.resolve(userId)
         if (!access.any()) throw ForbiddenException("Insufficient alert permissions")
         return access
     }

@@ -11,7 +11,7 @@ import kotlin.uuid.Uuid
  * A channel may have multiple scopes, but every scope must be authorized for both creation and
  * later management.
  */
-object NotificationChannelAccessResolver {
+class NotificationChannelAccessResolver(private val accessResolver: AccessResolver) {
 
     data class ChannelAccess(val allServers: Boolean, val serverIds: Set<Uuid>, val networkIds: Set<Uuid>, val nodeNotifications: Boolean) {
 
@@ -29,22 +29,22 @@ object NotificationChannelAccessResolver {
     }
 
     fun resolve(userId: Uuid): ChannelAccess {
-        val allServers = PermissionResolver.hasPermission(userId, Permission.SERVER_NOTIFICATIONS)
+        val allServers = accessResolver.hasPermission(userId, Permission.SERVER_NOTIFICATIONS)
         val serverIds = if (allServers) {
             emptySet()
         } else {
-            PermissionResolver.serverPermissions(userId, Permission.SERVER_NOTIFICATIONS).keys
+            accessResolver.serverPermissions(userId, Permission.SERVER_NOTIFICATIONS).keys
         }
         val networkIds = if (allServers) {
             emptySet()
         } else {
-            PermissionResolver.networkPermissions(userId, Permission.SERVER_NOTIFICATIONS).keys
+            accessResolver.networkPermissions(userId, Permission.SERVER_NOTIFICATIONS).keys
         }
         return ChannelAccess(
             allServers = allServers,
             serverIds = serverIds,
             networkIds = networkIds,
-            nodeNotifications = PermissionResolver.hasPermission(userId, Permission.NODE_NOTIFICATIONS)
+            nodeNotifications = accessResolver.hasPermission(userId, Permission.NODE_NOTIFICATIONS)
         )
     }
 }

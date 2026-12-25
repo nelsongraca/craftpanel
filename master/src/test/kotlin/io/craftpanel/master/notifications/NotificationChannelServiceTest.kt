@@ -1,6 +1,8 @@
 package io.craftpanel.master.notifications
 
 import io.craftpanel.master.TestDatabase
+import io.craftpanel.master.auth.AlertAccessResolver
+import io.craftpanel.master.auth.NotificationChannelAccessResolver
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.crypto.SecretCipher
 import io.craftpanel.master.database.schema.GroupPermissions
@@ -18,6 +20,7 @@ import io.craftpanel.master.service.repo.impl.NetworkRepositoryImpl
 import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
 import io.craftpanel.master.service.repo.impl.NotificationChannelRepositoryImpl
 import io.craftpanel.master.service.repo.impl.ServerRepositoryImpl
+import io.craftpanel.master.testAccessResolver
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
@@ -49,18 +52,22 @@ class NotificationChannelServiceTest :
             }
         }
         val sender = NotificationChannelSender(cipher, Json { encodeDefaults = true }, httpClient, retryDelaysMs = emptyList())
+        val accessResolver = testAccessResolver()
         val service = NotificationChannelService(
             channelRepository = channelRepository,
             networkRepository = networkRepository,
             serverRepository = serverRepository,
             nodeRepository = nodeRepository,
             cipher = cipher,
-            router = ThresholdChannelRouter(thresholdChannelRepository, channelRepository, sender)
+            router = ThresholdChannelRouter(thresholdChannelRepository, channelRepository, sender),
+            channelAccessResolver = NotificationChannelAccessResolver(accessResolver),
+            alertAccessResolver = AlertAccessResolver(accessResolver)
         )
 
         beforeTest {
             TestDatabase.initIfNeeded()
             TestDatabase.reset()
+            accessResolver.invalidateAll()
         }
 
         fun createUser(email: String = "user-${Uuid.random()}@example.com"): Uuid = transaction {

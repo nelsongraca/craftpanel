@@ -35,11 +35,32 @@ permission nodes, indexed by scope. Pure and immutable
 - Every scope may hold several groups (two SERVER-scoped groups on one server);
   the union is over all of them — the previous `associate { scopeId to groupId }`
   silently kept only the last.
-- `PermissionResolver` builds it from schema queries; `ServerVisibilityResolver`
-  and `NetworkVisibilityResolver` build it from `UserRepository`/`GroupRepository`
-  — one algorithm, the data paths stay as they were.
+- `GrantIndexLoader` (repository-backed) loads it for `GrantIndexAccessResolver`;
+  `ServerVisibilityResolver` and `NetworkVisibilityResolver` use the same loader
+  — one algorithm, one data path.
 - `ScopeType.NODE` is **alert-only** (`AlertThresholds.scope_type`); assignments
   accept GLOBAL/SERVER/NETWORK. `AssignmentService` rejects anything else.
+
+### AccessResolver seam (master)
+The one permission-resolution seam for routes, services, WebSockets, and alert
+delivery. `AccessResolver` exposes `permissionsFor`, `hasPermission`,
+`scopesGranting`, `serverPermissions`, `networkPermissions`, `visibleTargets`,
+`invalidate`, and `invalidateAll`; callers inject the interface instead of
+calling a process-global object.
+- `GrantIndexAccessResolver` is the default adapter: it owns the 60s per-user
+  `GrantIndex` cache and loads grants through `GrantIndexLoader`. Cache
+  invalidation is injected into `UserService`, `GroupService`, and
+  `AssignmentService`.
+- Route authorization extensions read the resolver installed on the Ktor
+  application via `Application.installAccessResolver` / `Call.accessResolver()`;
+  `registerAppRoutes()` installs the Koin `AccessResolver`, and `testApp`
+  installs a test-DB-backed one. `WsAuthorization` and `DashboardService` take it
+  by constructor.
+- `AlertAccessResolver` and `NotificationChannelAccessResolver` are temporary
+  injected classes over the seam in this commit; they are collapsed into
+  `AccessResolver` policies in the follow-up.
+- Pure matching lives in `Permission.isGrantedBy(granted)`; tests use
+  `FakeAccessResolver` to inject grants without H2 seeding.
 
 ### WsAuthorization (master)
 The one seam that authorizes a WebSocket connection, since a socket answers a

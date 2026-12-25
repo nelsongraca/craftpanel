@@ -1,8 +1,15 @@
 package io.craftpanel.master
 
+import io.craftpanel.master.auth.AccessResolver
+import io.craftpanel.master.auth.GrantIndexAccessResolver
 import io.craftpanel.master.auth.JwtManager
+import io.craftpanel.master.auth.installAccessResolver
 import io.craftpanel.master.config.JwtConfig
 import io.craftpanel.master.service.*
+import io.craftpanel.master.service.repo.impl.GroupRepositoryImpl
+import io.craftpanel.master.service.repo.impl.NetworkRepositoryImpl
+import io.craftpanel.master.service.repo.impl.ServerRepositoryImpl
+import io.craftpanel.master.service.repo.impl.UserRepositoryImpl
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.application.*
@@ -17,8 +24,16 @@ import kotlinx.serialization.json.Json
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation as ClientContentNegotiation
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 
+fun testAccessResolver(): AccessResolver = GrantIndexAccessResolver(
+    userRepository = UserRepositoryImpl(),
+    groupRepository = GroupRepositoryImpl(),
+    serverRepository = ServerRepositoryImpl(),
+    networkRepository = NetworkRepositoryImpl()
+)
+
 fun ApplicationTestBuilder.testApp(extraPlugins: Application.() -> Unit = {}, routes: Route.(jwtManager: JwtManager) -> Unit) {
     application {
+        installAccessResolver(testAccessResolver())
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
         install(StatusPages) {
             exception<NotFoundException> { call, ex -> call.respond(HttpStatusCode.NotFound, mapOf("error" to (ex.message ?: "Not found"))) }

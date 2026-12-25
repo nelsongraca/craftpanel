@@ -1,7 +1,7 @@
 package io.craftpanel.master.notifications
 
+import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.Permission
-import io.craftpanel.master.auth.PermissionResolver
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.service.repo.PushSubscriptionRepository
 import kotlinx.coroutines.CancellationException
@@ -90,6 +90,7 @@ class WebPushSender(
     private val subscriptionRepository: PushSubscriptionRepository,
     private val audienceResolver: AlertAudienceResolver,
     private val transport: PushTransport,
+    private val accessResolver: AccessResolver,
     private val json: Json = Json { encodeDefaults = true }
 ) {
 
@@ -146,13 +147,13 @@ class WebPushSender(
 
     /** Alert access does not imply page access; fall back to the alert list when the page would 403. */
     private fun clickThroughUrl(notification: AlertNotification, userId: Uuid): String = when (notification.scope) {
-        ScopeType.SERVER -> if (PermissionResolver.hasPermission(userId, Permission.SERVER_VIEW, notification.scopeId, notification.networkId)) {
+        ScopeType.SERVER -> if (accessResolver.hasPermission(userId, Permission.SERVER_VIEW, notification.scopeId, notification.networkId)) {
             notification.urlPath
         } else {
             "/alerts"
         }
 
-        ScopeType.NODE -> if (PermissionResolver.hasPermission(userId, Permission.SYSTEM_NODES)) notification.urlPath else "/alerts"
+        ScopeType.NODE -> if (accessResolver.hasPermission(userId, Permission.SYSTEM_NODES)) notification.urlPath else "/alerts"
 
         else -> "/alerts"
     }

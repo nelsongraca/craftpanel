@@ -96,18 +96,20 @@ class NotificationChannelService(
     private val nodeRepository: NodeRepository,
     private val cipher: SecretCipher,
     private val router: ThresholdChannelRouter,
+    private val channelAccessResolver: NotificationChannelAccessResolver,
+    private val alertAccessResolver: AlertAccessResolver,
     private val providers: ChannelProviders = ChannelProviders()
 ) {
 
     fun listManageable(userId: Uuid): List<NotificationChannelResponse> {
-        val access = NotificationChannelAccessResolver.resolve(userId)
+        val access = channelAccessResolver.resolve(userId)
         return channelRepository.listAll()
             .filter { access.canManage(it.scopes) }
             .map { it.toResponse(access) }
     }
 
     fun listScopes(userId: Uuid): NotificationChannelScopesResponse {
-        val access = NotificationChannelAccessResolver.resolve(userId)
+        val access = channelAccessResolver.resolve(userId)
         val networks = if (access.allServers) networkRepository.listAll() else networkRepository.listByIds(access.networkIds.toList())
         val servers = if (access.allServers) {
             serverRepository.listAll()
@@ -133,12 +135,12 @@ class NotificationChannelService(
     fun listAttachable(userId: Uuid, scopeType: ScopeType, scopeId: Uuid): List<NotificationChannelAttachableResponse> {
         val server = if (scopeType == ScopeType.SERVER) {
             val row = serverRepository.findById(scopeId) ?: throw NotFoundException("Server not found")
-            if (!AlertAccessResolver.resolve(userId).canManageServer(scopeId)) {
+            if (!alertAccessResolver.resolve(userId).canManageServer(scopeId)) {
                 throw ForbiddenException("Insufficient alert permissions for this server")
             }
             row
         } else {
-            if (!AlertAccessResolver.resolve(userId).nodeAlerts) {
+            if (!alertAccessResolver.resolve(userId).nodeAlerts) {
                 throw ForbiddenException("Insufficient alert permissions for node alerts")
             }
             null
@@ -148,7 +150,7 @@ class NotificationChannelService(
     }
 
     fun create(userId: Uuid, req: CreateNotificationChannelRequest): NotificationChannelResponse {
-        val access = NotificationChannelAccessResolver.resolve(userId)
+        val access = channelAccessResolver.resolve(userId)
         val scopes = validateScopes(access, req.scopes)
         val name = normalizeName(req.name)
         if (channelRepository.listAll().any { it.name.equals(name, ignoreCase = true) }) {
@@ -171,7 +173,7 @@ class NotificationChannelService(
     }
 
     fun update(userId: Uuid, channelId: Uuid, req: UpdateNotificationChannelRequest): NotificationChannelResponse {
-        val access = NotificationChannelAccessResolver.resolve(userId)
+        val access = channelAccessResolver.resolve(userId)
         val existing = channelRepository.findById(channelId) ?: throw NotFoundException("Notification channel not found")
         if (!access.canManage(existing.scopes)) throw ForbiddenException("Insufficient notification permissions for this channel")
 
@@ -204,14 +206,14 @@ class NotificationChannelService(
     }
 
     fun delete(userId: Uuid, channelId: Uuid) {
-        val access = NotificationChannelAccessResolver.resolve(userId)
+        val access = channelAccessResolver.resolve(userId)
         val existing = channelRepository.findById(channelId) ?: throw NotFoundException("Notification channel not found")
         if (!access.canManage(existing.scopes)) throw ForbiddenException("Insufficient notification permissions for this channel")
         channelRepository.delete(channelId)
     }
 
     suspend fun test(userId: Uuid, channelId: Uuid): NotificationChannelTestResponse {
-        val access = NotificationChannelAccessResolver.resolve(userId)
+        val access = channelAccessResolver.resolve(userId)
         val channel = channelRepository.findById(channelId) ?: throw NotFoundException("Notification channel not found")
         if (!access.canManage(channel.scopes)) throw ForbiddenException("Insufficient notification permissions for this channel")
         return when (val outcome = router.test(channel)) {

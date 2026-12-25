@@ -1,6 +1,6 @@
 package io.craftpanel.master.service
 
-import io.craftpanel.master.auth.PermissionResolver
+import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.database.schema.Groups
 import io.craftpanel.master.database.schema.UserGroupAssignments
@@ -27,7 +27,8 @@ class AssignmentService(
     private val userRepository: UserRepository,
     private val groupRepository: GroupRepository,
     private val serverRepository: ServerRepository,
-    private val networkRepository: NetworkRepository
+    private val networkRepository: NetworkRepository,
+    private val accessResolver: AccessResolver
 ) {
 
     fun listAssignments(targetId: Uuid): AssignmentsListResponse {
@@ -75,7 +76,7 @@ class AssignmentService(
                 it[UserGroupAssignments.scopeId] = scopeId
             }[UserGroupAssignments.id]
             AssignmentRow(id = id, userId = targetId, groupId = groupId, scopeType = req.scopeType, scopeId = scopeId)
-        }.toResponse().also { PermissionResolver.invalidate(targetId) }
+        }.toResponse().also { accessResolver.invalidate(targetId) }
     }
 
     fun deleteAssignment(targetId: Uuid, assignmentId: Uuid) {
@@ -83,7 +84,7 @@ class AssignmentService(
         val assignment = all.firstOrNull { it.id == assignmentId }
             ?: throw NotFoundException("Assignment not found")
         transaction { UserGroupAssignments.deleteWhere { UserGroupAssignments.id eq assignment.id } }
-        PermissionResolver.invalidate(targetId)
+        accessResolver.invalidate(targetId)
     }
 }
 

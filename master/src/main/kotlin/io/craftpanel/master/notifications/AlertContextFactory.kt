@@ -1,7 +1,7 @@
 package io.craftpanel.master.notifications
 
+import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.Permission
-import io.craftpanel.master.auth.PermissionResolver
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.domain.AgentEvent
 import io.craftpanel.master.service.repo.NetworkRepository
@@ -59,14 +59,14 @@ class AlertContextFactory(private val serverRepository: ServerRepository, privat
  * scope; node alerts follow the global `node.alerts` grant. Node management (`system.nodes`) is a
  * separate concern and deliberately does not imply alert access.
  */
-class AlertAudienceResolver(private val subscriptionRepository: PushSubscriptionRepository) {
+class AlertAudienceResolver(private val subscriptionRepository: PushSubscriptionRepository, private val accessResolver: AccessResolver) {
 
     fun resolve(notification: AlertNotification): List<PushSubscriptionRow> {
         val subscriptions = subscriptionRepository.listAll()
         if (subscriptions.isEmpty()) return emptyList()
         return when (notification.scope) {
             ScopeType.SERVER -> subscriptions.filter {
-                PermissionResolver.hasPermission(
+                accessResolver.hasPermission(
                     it.userId,
                     Permission.SERVER_ALERTS,
                     serverId = notification.scopeId,
@@ -75,7 +75,7 @@ class AlertAudienceResolver(private val subscriptionRepository: PushSubscription
             }
 
             ScopeType.NODE -> subscriptions.filter {
-                PermissionResolver.hasPermission(it.userId, Permission.NODE_ALERTS)
+                accessResolver.hasPermission(it.userId, Permission.NODE_ALERTS)
             }
 
             else -> emptyList()

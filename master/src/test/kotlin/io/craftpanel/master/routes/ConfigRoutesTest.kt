@@ -5,6 +5,7 @@ import io.craftpanel.master.TestRepositories
 import io.craftpanel.master.auth.JWT_AUTH
 import io.craftpanel.master.auth.JwtManager
 import io.craftpanel.master.auth.TokenClaims
+import io.craftpanel.master.auth.installAccessResolver
 import io.craftpanel.master.config.JwtConfig
 import io.craftpanel.master.crypto.SecretCipher
 import io.craftpanel.master.database.schema.*
@@ -24,6 +25,7 @@ import io.craftpanel.master.service.ProxySettingsService
 import io.craftpanel.master.service.PutProxyBackendsRequest
 import io.craftpanel.master.service.UnprocessableException
 import io.craftpanel.master.service.UpdateProxySettingsRequest
+import io.craftpanel.master.testAccessResolver
 import io.craftpanel.master.testServerSpecSync
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -78,6 +80,7 @@ class ConfigRoutesTest :
         }
 
         fun Application.configureTest() {
+            installAccessResolver(testAccessResolver())
             install(StatusPages) {
                 exception<NotFoundException> { call, ex -> call.respond(HttpStatusCode.NotFound, ex.message ?: "Not found") }
                 exception<ForbiddenException> { call, ex -> call.respond(HttpStatusCode.Forbidden, ex.message ?: "Forbidden") }

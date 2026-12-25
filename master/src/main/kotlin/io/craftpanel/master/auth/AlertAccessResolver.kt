@@ -11,7 +11,7 @@ import kotlin.uuid.Uuid
  * This deliberately does not reuse `system.nodes`: managing a node and being alerted about it are
  * separate concerns.
  */
-object AlertAccessResolver {
+class AlertAccessResolver(private val accessResolver: AccessResolver) {
 
     data class AlertAccess(val globalServerAlerts: Boolean, val serverIds: Set<Uuid>, val nodeAlerts: Boolean) {
 
@@ -27,16 +27,16 @@ object AlertAccessResolver {
     }
 
     fun resolve(userId: Uuid): AlertAccess {
-        val globalServerAlerts = PermissionResolver.hasPermission(userId, Permission.SERVER_ALERTS)
+        val globalServerAlerts = accessResolver.hasPermission(userId, Permission.SERVER_ALERTS)
         val serverIds = if (globalServerAlerts) {
             emptySet()
         } else {
-            PermissionResolver.serverPermissions(userId, Permission.SERVER_ALERTS).keys
+            accessResolver.serverPermissions(userId, Permission.SERVER_ALERTS).keys
         }
         return AlertAccess(
             globalServerAlerts = globalServerAlerts,
             serverIds = serverIds,
-            nodeAlerts = PermissionResolver.hasPermission(userId, Permission.NODE_ALERTS)
+            nodeAlerts = accessResolver.hasPermission(userId, Permission.NODE_ALERTS)
         )
     }
 }

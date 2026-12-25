@@ -45,13 +45,15 @@ class AlertsRoutesTest :
 
         fun Route.configureAlertsTest() {
             val repos = TestRepositories()
+            val accessResolver = testAccessResolver()
             alertsRoutes(
                 AlertService(
                     AlertRepositoryImpl(),
                     NodeRepositoryImpl(),
                     repos.serverRepository,
                     NotificationChannelRepositoryImpl(),
-                    AlertThresholdChannelRepositoryImpl()
+                    AlertThresholdChannelRepositoryImpl(),
+                    AlertAccessResolver(accessResolver)
                 )
             )
         }

@@ -37,7 +37,7 @@ class GroupsRoutesTest :
         }
 
         fun Route.configureGroupsTest() {
-            groupsRoutes(GroupService(GroupRepositoryImpl()))
+            groupsRoutes(GroupService(GroupRepositoryImpl(), testAccessResolver()))
         }
 
         fun createUser(username: String = "admin", email: String = "admin@example.com"): Uuid = transaction {

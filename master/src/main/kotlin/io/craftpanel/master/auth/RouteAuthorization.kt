@@ -4,7 +4,18 @@ import io.craftpanel.master.service.*
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.auth.jwt.*
+import io.ktor.util.AttributeKey
 import kotlin.uuid.Uuid
+
+private val AccessResolverKey = AttributeKey<AccessResolver>("craftpanel.accessResolver")
+
+/** Installs the process's [AccessResolver] for the route-authorization extension functions. */
+fun Application.installAccessResolver(resolver: AccessResolver) {
+    attributes.put(AccessResolverKey, resolver)
+}
+
+/** The installed [AccessResolver] for this application call. */
+fun ApplicationCall.accessResolver(): AccessResolver = application.attributes.getOrNull(AccessResolverKey) ?: error("AccessResolver not installed")
 
 /** Result of a successful server-scoped authorization check. */
 data class AuthorizedServer(val serverId: Uuid, val networkId: Uuid?, val userId: Uuid)
@@ -33,10 +44,10 @@ fun ApplicationCall.requireServerPermission(permission: Permission): AuthorizedS
  */
 fun ApplicationCall.requireServerPermission(serverId: Uuid, permission: Permission): AuthorizedServer = requireServerPermission(serverId, permission, authUserId())
 
-private fun requireServerPermission(serverId: Uuid, permission: Permission, userId: Uuid): AuthorizedServer {
+private fun ApplicationCall.requireServerPermission(serverId: Uuid, permission: Permission, userId: Uuid): AuthorizedServer {
     val scope = ServerLookup.scope(serverId)
         ?: throw NotFoundException("Server not found")
-    if (!PermissionResolver.hasPermission(userId, permission, serverId = serverId, networkId = scope.networkId)) {
+    if (!accessResolver().hasPermission(userId, permission, serverId = serverId, networkId = scope.networkId)) {
         throw ForbiddenException("Insufficient permissions")
     }
     return AuthorizedServer(serverId, scope.networkId, userId)
@@ -61,7 +72,7 @@ fun ApplicationCall.requireNetworkPermission(permission: Permission): Uuid {
  */
 fun ApplicationCall.requireNetworkPermission(networkId: Uuid, permission: Permission) {
     val userId = authUserId()
-    if (!PermissionResolver.hasPermission(userId, permission, networkId = networkId)) {
+    if (!accessResolver().hasPermission(userId, permission, networkId = networkId)) {
         throw ForbiddenException("Insufficient permissions")
     }
 }
@@ -72,7 +83,7 @@ fun ApplicationCall.requireNetworkPermission(networkId: Uuid, permission: Permis
  */
 fun ApplicationCall.requirePermission(permission: Permission) {
     val userId = authUserId()
-    if (!PermissionResolver.hasPermission(userId, permission)) {
+    if (!accessResolver().hasPermission(userId, permission)) {
         throw ForbiddenException("Insufficient permissions")
     }
 }

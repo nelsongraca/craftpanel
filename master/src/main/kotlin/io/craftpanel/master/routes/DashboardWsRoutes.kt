@@ -43,11 +43,13 @@ fun Route.dashboardWsRoutes(dashboardService: DashboardService, wsAuthorization:
         }
 
         // ── 5-min permission revalidation ─────────────────────────────────────
+        val accessResolver = call.accessResolver()
+        val alertAccessResolver = AlertAccessResolver(accessResolver)
         val revalidationJob = revalidatePeriodically(
             check = {
-                PermissionResolver.serverPermissions(userId).isNotEmpty() ||
-                    PermissionResolver.hasPermission(userId, Permission.SYSTEM_NODES) ||
-                    AlertAccessResolver.resolve(userId).any()
+                accessResolver.serverPermissions(userId).isNotEmpty() ||
+                    accessResolver.hasPermission(userId, Permission.SYSTEM_NODES) ||
+                    alertAccessResolver.resolve(userId).any()
             }
         ) {
             close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Permission revoked"))

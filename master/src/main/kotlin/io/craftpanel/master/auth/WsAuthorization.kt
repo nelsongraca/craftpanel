@@ -16,7 +16,7 @@ import kotlin.uuid.Uuid
  * closes the session. Replaces the ticket-consume → scope-lookup → permission-check prelude that
  * was copy-pasted across the console, migration, and dashboard sockets.
  */
-class WsAuthorization(private val wsTicketService: WsTicketService, private val permissionResolver: PermissionResolver) {
+class WsAuthorization(private val wsTicketService: WsTicketService, private val accessResolver: AccessResolver) {
 
     sealed interface Access {
 
@@ -48,14 +48,14 @@ class WsAuthorization(private val wsTicketService: WsTicketService, private val 
     fun authorizeServer(userId: Uuid, permission: Permission, serverId: Uuid): Access {
         val scope = ServerLookup.scope(serverId)
             ?: return Access.Denied("Server not found", CloseReason.Codes.NORMAL)
-        if (!permissionResolver.hasPermission(userId, permission, serverId, scope.networkId)) {
+        if (!accessResolver.hasPermission(userId, permission, serverId, scope.networkId)) {
             return Access.Denied("Insufficient permissions")
         }
         return Access.Granted(userId, serverId, scope.networkId)
     }
 
     /** Re-check a socket's permission (used by the periodic revalidation loop). */
-    fun hasPermission(userId: Uuid, permission: Permission, serverId: Uuid? = null, networkId: Uuid? = null): Boolean = permissionResolver.hasPermission(userId, permission, serverId, networkId)
+    fun hasPermission(userId: Uuid, permission: Permission, serverId: Uuid? = null, networkId: Uuid? = null): Boolean = accessResolver.hasPermission(userId, permission, serverId, networkId)
 }
 
 /**

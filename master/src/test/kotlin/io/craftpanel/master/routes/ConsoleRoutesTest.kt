@@ -1,7 +1,6 @@
 package io.craftpanel.master.routes
 
 import io.craftpanel.master.*
-import io.craftpanel.master.auth.PermissionResolver
 import io.craftpanel.master.auth.WsAuthorization
 import io.craftpanel.master.auth.WsTicketService
 import io.craftpanel.master.grpc.BulkDataServiceImpl
@@ -24,7 +23,7 @@ class ConsoleRoutesTest :
         val repos = TestRepositories()
         val noopNodeRegistrationService = createTestNodeRegistrationService()
         val noopProxy = DataServiceProxy(createTestAgentDataOps(), BulkDataServiceImpl(noopNodeRegistrationService), repos.serverRepository)
-        val wsAuthorization = WsAuthorization(WsTicketService(), PermissionResolver)
+        val wsAuthorization = WsAuthorization(WsTicketService(), testAccessResolver())
         val systemService = SystemService(settingsRepository = SettingsRepositoryImpl(), settingsProvider = SettingsProvider(SettingsRepositoryImpl()))
 
         beforeTest {

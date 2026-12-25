@@ -65,13 +65,16 @@ class NotificationChannelsRoutesTest :
             }
             val sender = NotificationChannelSender(cipher, Json { encodeDefaults = true }, httpClient, retryDelaysMs = emptyList())
             val channelRepository = NotificationChannelRepositoryImpl()
+            val accessResolver = testAccessResolver()
             val service = NotificationChannelService(
                 channelRepository = channelRepository,
                 networkRepository = NetworkRepositoryImpl(),
                 serverRepository = ServerRepositoryImpl(),
                 nodeRepository = NodeRepositoryImpl(),
                 cipher = cipher,
-                router = ThresholdChannelRouter(AlertThresholdChannelRepositoryImpl(), channelRepository, sender)
+                router = ThresholdChannelRouter(AlertThresholdChannelRepositoryImpl(), channelRepository, sender),
+                channelAccessResolver = NotificationChannelAccessResolver(accessResolver),
+                alertAccessResolver = AlertAccessResolver(accessResolver)
             )
             notificationChannelRoutes(service)
         }

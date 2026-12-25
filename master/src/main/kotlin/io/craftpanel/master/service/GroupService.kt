@@ -1,7 +1,7 @@
 package io.craftpanel.master.service
 
+import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.Permission
-import io.craftpanel.master.auth.PermissionResolver
 import io.craftpanel.master.database.entity.Group
 import io.craftpanel.master.database.schema.GroupPermissions
 import io.craftpanel.master.database.schema.Groups
@@ -32,7 +32,7 @@ data class PutGroupPermissionsRequest(val permissions: List<String>)
 private val VALID_PERMISSIONS = Permission.entries.map { it.node }
     .toSet()
 
-class GroupService(private val groupRepository: GroupRepository) {
+class GroupService(private val groupRepository: GroupRepository, private val accessResolver: AccessResolver) {
 
     fun listGroups(): List<GroupResponse> = groupRepository.listAll()
         .map { it.toResponse() }
@@ -78,7 +78,7 @@ class GroupService(private val groupRepository: GroupRepository) {
             Group.findById(targetId)
                 ?.delete()
         }
-        PermissionResolver.invalidateAll()
+        accessResolver.invalidateAll()
     }
 
     fun setGroupPermissions(targetId: Uuid, req: PutGroupPermissionsRequest): GroupResponse {
@@ -96,7 +96,7 @@ class GroupService(private val groupRepository: GroupRepository) {
                     }
                 }
         }
-        PermissionResolver.invalidateAll()
+        accessResolver.invalidateAll()
         return groupRepository.findById(targetId)!!
             .toResponse()
     }

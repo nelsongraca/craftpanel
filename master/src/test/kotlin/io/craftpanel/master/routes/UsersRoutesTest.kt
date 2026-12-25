@@ -37,7 +37,7 @@ class UsersRoutesTest :
         }
 
         fun Route.configureUsersTest() {
-            usersRoutes(UserService(UserRepositoryImpl()))
+            usersRoutes(UserService(UserRepositoryImpl(), testAccessResolver()))
         }
 
         fun createUser(username: String = "admin", email: String = "admin@example.com", password: String = "hunter2", isActive: Boolean = true, mustChangePassword: Boolean = false): Uuid =

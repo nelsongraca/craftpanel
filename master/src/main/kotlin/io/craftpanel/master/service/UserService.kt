@@ -1,7 +1,7 @@
 package io.craftpanel.master.service
 
+import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.Argon2Hasher
-import io.craftpanel.master.auth.PermissionResolver
 import io.craftpanel.master.database.entity.User
 import io.craftpanel.master.database.schema.RefreshTokens
 import io.craftpanel.master.database.schema.UserGroupAssignments
@@ -40,7 +40,7 @@ data class UserResponse(
 @Serializable
 data class UsersListResponse(val users: List<UserResponse>)
 
-class UserService(private val userRepository: UserRepository) {
+class UserService(private val userRepository: UserRepository, private val accessResolver: AccessResolver) {
 
     fun listUsers(): UsersListResponse = UsersListResponse(
         userRepository.listAll()
@@ -92,7 +92,7 @@ class UserService(private val userRepository: UserRepository) {
                     if (req.isActive != null) it.isActive = req.isActive
                 }
         }
-        PermissionResolver.invalidate(targetId)
+        accessResolver.invalidate(targetId)
         return userRepository.findById(targetId)!!
             .toResponse(userRepository)
     }
@@ -104,7 +104,7 @@ class UserService(private val userRepository: UserRepository) {
             User.findById(targetId)
                 ?.delete()
         }
-        PermissionResolver.invalidate(targetId)
+        accessResolver.invalidate(targetId)
     }
 
     fun resetPassword(targetId: Uuid, req: ResetPasswordRequest) {

@@ -1,5 +1,7 @@
 package io.craftpanel.master
 
+import io.craftpanel.master.auth.AccessResolver
+import io.craftpanel.master.auth.installAccessResolver
 import io.craftpanel.master.auth.routes.authRoutes
 import io.craftpanel.master.config.AppConfig
 import io.craftpanel.master.routes.*
@@ -9,6 +11,7 @@ import org.koin.ktor.ext.get
 
 fun Route.registerAppRoutes() {
     val cfg = get<AppConfig>()
+    application.installAccessResolver(get<AccessResolver>())
     brandingRoutes(get(), get())
     authRoutes(get(), get(), get(), get(), get(), get(), get(), cfg.rateLimit, cfg.auth.secureCookies, cfg.auth.cookieDomain)
     nodeIpRoutes()

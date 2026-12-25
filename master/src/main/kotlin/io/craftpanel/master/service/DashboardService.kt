@@ -1,7 +1,7 @@
 package io.craftpanel.master.service
 
+import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.Permission
-import io.craftpanel.master.auth.PermissionResolver
 import io.craftpanel.master.routes.DashboardEventFilter
 import io.craftpanel.master.routes.WsEnvelope
 import io.craftpanel.master.service.repo.*
@@ -15,7 +15,7 @@ class DashboardService(
     private val serverRepository: ServerRepository,
     private val nodeRepository: NodeRepository,
     private val containerMetricsRepository: ContainerMetricsRepository,
-    private val permissionResolver: PermissionResolver
+    private val accessResolver: AccessResolver
 ) {
 
     fun getSnapshot(userId: Uuid): WsEnvelope {
@@ -32,13 +32,13 @@ class DashboardService(
     }
 
     private fun buildFilter(userId: Uuid) = DashboardEventFilter(
-        hasNodes = { permissionResolver.hasPermission(userId, Permission.SYSTEM_NODES) },
-        hasNodeAlerts = { permissionResolver.hasPermission(userId, Permission.NODE_ALERTS) },
+        hasNodes = { accessResolver.hasPermission(userId, Permission.SYSTEM_NODES) },
+        hasNodeAlerts = { accessResolver.hasPermission(userId, Permission.NODE_ALERTS) },
         canViewServer = { serverId, networkId ->
-            permissionResolver.hasPermission(userId, Permission.SERVER_VIEW, serverId, networkId)
+            accessResolver.hasPermission(userId, Permission.SERVER_VIEW, serverId, networkId)
         },
         canManageServerAlerts = { serverId, networkId ->
-            permissionResolver.hasPermission(userId, Permission.SERVER_ALERTS, serverId, networkId)
+            accessResolver.hasPermission(userId, Permission.SERVER_ALERTS, serverId, networkId)
         },
         serverNetworkId = { serverId ->
             val kId = runCatching { Uuid.parse(serverId) }.getOrNull()

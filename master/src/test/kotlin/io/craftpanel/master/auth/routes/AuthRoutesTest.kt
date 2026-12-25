@@ -7,10 +7,11 @@ import io.craftpanel.master.crypto.SecretCipher
 import io.craftpanel.master.database.schema.*
 import io.craftpanel.master.service.repo.impl.RecoveryCodeRepositoryImpl
 import io.craftpanel.master.service.repo.impl.UserRepositoryImpl
+import io.craftpanel.master.testAccessResolver
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
-import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.string.shouldContain
 import io.ktor.client.call.*
 import io.ktor.client.request.*
@@ -58,6 +59,7 @@ class AuthRoutesTest :
         }
 
         fun Application.configureTest() {
+            installAccessResolver(testAccessResolver())
             install(ServerContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
             install(RateLimit) {
                 register(RateLimitName("auth-login")) { rateLimiter(limit = 1000, refillPeriod = Duration.INFINITE) }
@@ -411,7 +413,10 @@ class AuthRoutesTest :
 
                 val (accessToken, refreshToken) = login()
 
-                client.post("/api/auth/logout-all") { bearerAuth(accessToken); cookie("refresh_token", refreshToken) }
+                client.post("/api/auth/logout-all") {
+                    bearerAuth(accessToken)
+                    cookie("refresh_token", refreshToken)
+                }
                     .status shouldBe HttpStatusCode.NoContent
 
                 client.post("/api/auth/refresh") { cookie("refresh_token", refreshToken) }
