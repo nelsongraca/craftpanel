@@ -92,33 +92,7 @@ class UserRepositoryImpl : UserRepository {
                     userId = it[RefreshTokens.userId].value,
                     tokenHash = it[RefreshTokens.tokenHash],
                     expiresAt = it[RefreshTokens.expiresAt].toUtcString(),
-                    revoked = it[RefreshTokens.revoked],
-                    trusted = it[RefreshTokens.trusted],
-                    deviceFingerprint = it[RefreshTokens.deviceFingerprint]
-                )
-            }
-    }
-
-    override fun findTrustedRefreshTokenByFingerprint(userId: Uuid, fingerprintHash: String): RefreshTokenRow? = transaction {
-        val now = Clock.System.now().toLocalDateTime(TimeZone.UTC)
-        RefreshTokens.selectAll()
-            .where {
-                (RefreshTokens.userId eq userId) and
-                    (RefreshTokens.trusted eq true) and
-                    (RefreshTokens.revoked eq false) and
-                    (RefreshTokens.deviceFingerprint eq fingerprintHash) and
-                    (RefreshTokens.expiresAt greaterEq now)
-            }
-            .firstOrNull()
-            ?.let {
-                RefreshTokenRow(
-                    id = it[RefreshTokens.id],
-                    userId = it[RefreshTokens.userId].value,
-                    tokenHash = it[RefreshTokens.tokenHash],
-                    expiresAt = it[RefreshTokens.expiresAt].toUtcString(),
-                    revoked = it[RefreshTokens.revoked],
-                    trusted = it[RefreshTokens.trusted],
-                    deviceFingerprint = it[RefreshTokens.deviceFingerprint]
+                    revoked = it[RefreshTokens.revoked]
                 )
             }
     }

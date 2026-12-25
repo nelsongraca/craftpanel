@@ -18,10 +18,7 @@ function apiBase(): string {
 }
 
 async function refreshToken(): Promise<string | null> {
-    const headers: Record<string, string> = {}
-    const fp = getCachedFingerprint()
-    if (fp) headers["X-Device-Fingerprint"] = fp
-    const res = await fetch(`${apiBase()}/api/auth/refresh`, {method: "POST", credentials: "include", headers})
+    const res = await fetch(`${apiBase()}/api/auth/refresh`, {method: "POST", credentials: "include"})
     if (!res.ok) {
         _accessToken = null;
         return null

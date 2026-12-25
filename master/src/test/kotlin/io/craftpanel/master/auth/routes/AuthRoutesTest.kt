@@ -266,7 +266,7 @@ class AuthRoutesTest :
             testApplication {
                 application { configureTest() }
                 val client = jsonClient()
-                createUser()
+                val userId = createUser()
 
                 val (_, firstRefreshToken) = login()
 
@@ -283,6 +283,35 @@ class AuthRoutesTest :
                 newRefreshToken shouldNotBe firstRefreshToken
                 // Rotation keeps the cookie persistent so the session survives restarts.
                 refreshResponse.refreshCookieHeader() shouldContain "Max-Age=${refreshTokenService.cookieMaxAgeSeconds}"
+
+                // Exactly one new row per refresh: the old row is revoked with a timestamp, the new one active.
+                val tokens = transaction {
+                    RefreshTokens.selectAll()
+                        .where { RefreshTokens.userId eq userId }
+                        .toList()
+                }
+                tokens.size shouldBe 2
+                val revokedTokens = tokens.filter { it[RefreshTokens.revoked] }
+                revokedTokens.size shouldBe 1
+                revokedTokens.single()[RefreshTokens.revokedAt] shouldNotBe null
+                tokens.count { !it[RefreshTokens.revoked] } shouldBe 1
+            }
+        }
+
+        test("refresh works without any device fingerprint header") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (_, refreshToken) = login()
+
+                val response = client.post("/api/auth/refresh") {
+                    cookie("refresh_token", refreshToken)
+                }
+
+                response.status shouldBe HttpStatusCode.OK
+                response.body<LoginResponse>().accessToken shouldNotBe null
             }
         }
 
@@ -453,6 +482,7 @@ class AuthRoutesTest :
                 val newRefreshCookie = response.refreshTokenCookie()
                 newRefreshCookie shouldNotBe null
                 newRefreshCookie shouldNotBe refreshToken
+                response.refreshCookieHeader() shouldContain "Max-Age=${refreshTokenService.cookieMaxAgeSeconds}"
             }
         }
 
@@ -806,7 +836,7 @@ class AuthRoutesTest :
                 body.requiresTotp shouldBe true
                 body.tempToken shouldNotBe null
                 body.accessToken shouldBe null
-                body.expiresIn shouldBe JwtManager.tempTokenTtlSeconds
+                body.expiresIn shouldBe JwtManager.TEMP_TOKEN_TTL_SECONDS
                 response.refreshTokenCookie() shouldBe null
             }
         }
@@ -871,6 +901,41 @@ class AuthRoutesTest :
                 client.post("/api/auth/totp-verify") {
                     contentType(ContentType.Application.Json)
                     setBody(TotpVerifyRequest("not-a-token", "123456"))
+                }.status shouldBe HttpStatusCode.Unauthorized
+            }
+        }
+
+        test("temp token is rejected as a Bearer access token") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+
+                val tempToken = jwtManager.generateTotpTempToken(userId)
+                client.get("/api/auth/me") { bearerAuth(tempToken) }
+                    .status shouldBe HttpStatusCode.Unauthorized
+                client.post("/api/auth/change-password") {
+                    bearerAuth(tempToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(ChangePasswordRequest("hunter2", "new-password"))
+                }.status shouldBe HttpStatusCode.Unauthorized
+            }
+        }
+
+        test("access token is rejected as temp_token on totp-verify and totp-recovery") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (accessToken, _) = login()
+                client.post("/api/auth/totp-verify") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpVerifyRequest(accessToken, "123456"))
+                }.status shouldBe HttpStatusCode.Unauthorized
+                client.post("/api/auth/totp-recovery") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRecoveryRequest(accessToken, "12345678"))
                 }.status shouldBe HttpStatusCode.Unauthorized
             }
         }

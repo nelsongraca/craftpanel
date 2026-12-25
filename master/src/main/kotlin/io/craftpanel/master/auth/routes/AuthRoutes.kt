@@ -125,7 +125,7 @@ private fun lookupUserById(userRepository: UserRepository, userId: Uuid): UserBa
 
 private fun verifyTotpTempToken(jwtManager: JwtManager, rawToken: String): Uuid? {
     val decoded = try {
-        jwtManager.verifier.verify(rawToken)
+        jwtManager.tempVerifier.verify(rawToken)
     } catch (_: JWTVerificationException) {
         return null
     }
@@ -135,6 +135,50 @@ private fun verifyTotpTempToken(jwtManager: JwtManager, rawToken: String): Uuid?
         return null
     }
     return decoded.subject?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+}
+
+private fun ApplicationCall.appendRefreshCookie(rawToken: String, secureCookies: Boolean, cookieDomainOrNull: String?, maxAgeSeconds: Long) {
+    response.cookies.append(
+        name = "refresh_token",
+        value = rawToken,
+        httpOnly = true,
+        secure = secureCookies,
+        extensions = mapOf("SameSite" to "Strict"),
+        path = "/api/auth",
+        domain = cookieDomainOrNull,
+        // Persist the cookie across browser/PWA restarts; without this it is a session
+        // cookie and the OS/browser drops it on close, logging the user out despite the
+        // 30-day refresh token still being valid in the DB.
+        maxAge = maxAgeSeconds
+    )
+}
+
+private fun ApplicationCall.respondWithSession(
+    jwtManager: JwtManager,
+    refreshTokenService: RefreshTokenService,
+    refreshResult: RefreshTokenResult,
+    userId: Uuid,
+    username: String,
+    email: String,
+    groupNames: List<String>,
+    mustChangePassword: Boolean,
+    secureCookies: Boolean,
+    cookieDomainOrNull: String?
+): LoginResponse {
+    appendRefreshCookie(
+        rawToken = refreshResult.rawToken,
+        secureCookies = secureCookies,
+        cookieDomainOrNull = cookieDomainOrNull,
+        maxAgeSeconds = refreshTokenService.cookieMaxAgeSeconds
+    )
+    val accessToken = jwtManager.generate(
+        TokenClaims(userId = userId, name = username, email = email, groups = groupNames)
+    )
+    return LoginResponse(
+        accessToken = accessToken,
+        expiresIn = jwtManager.expirySeconds,
+        mustChangePassword = mustChangePassword
+    )
 }
 
 private fun ApplicationCall.issueSessionCookies(
@@ -148,28 +192,18 @@ private fun ApplicationCall.issueSessionCookies(
     secureCookies: Boolean,
     cookieDomainOrNull: String?
 ): LoginResponse {
-    val accessToken = jwtManager.generate(
-        TokenClaims(userId = userId, name = username, email = email, groups = groupNames)
-    )
     val refreshResult = refreshTokenService.issue(userId)
-
-    response.cookies.append(
-        name = "refresh_token",
-        value = refreshResult.rawToken,
-        httpOnly = true,
-        secure = secureCookies,
-        extensions = mapOf("SameSite" to "Strict"),
-        path = "/api/auth",
-        domain = cookieDomainOrNull,
-        // Persist the cookie across browser/PWA restarts; without this it is a session
-        // cookie and the OS/browser drops it on close, logging the user out despite the
-        // 30-day refresh token still being valid in the DB.
-        maxAge = refreshTokenService.cookieMaxAgeSeconds
-    )
-    return LoginResponse(
-        accessToken = accessToken,
-        expiresIn = jwtManager.expirySeconds,
-        mustChangePassword = mustChangePassword
+    return respondWithSession(
+        jwtManager = jwtManager,
+        refreshTokenService = refreshTokenService,
+        refreshResult = refreshResult,
+        userId = userId,
+        username = username,
+        email = email,
+        groupNames = groupNames,
+        mustChangePassword = mustChangePassword,
+        secureCookies = secureCookies,
+        cookieDomainOrNull = cookieDomainOrNull
     )
 }
 
@@ -237,7 +271,7 @@ fun Route.authRoutes(
                     val tempToken = jwtManager.generateTotpTempToken(record.userId)
                     call.respond(
                         LoginResponse(
-                            expiresIn = JwtManager.tempTokenTtlSeconds,
+                            expiresIn = JwtManager.TEMP_TOKEN_TTL_SECONDS,
                             requiresTotp = true,
                             tempToken = tempToken,
                             mustChangePassword = record.mustChangePassword
@@ -414,13 +448,7 @@ fun Route.authRoutes(
                         return@post
                     }
 
-                val clientFingerprint = call.request.headers["X-Device-Fingerprint"]
-                if (!refreshTokenService.isTrustedAndFingerprintValid(rawToken, clientFingerprint ?: "")) {
-                    call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Device not recognized"))
-                    return@post
-                }
-
-                val (userId, _, _) = refreshTokenService.rotate(rawToken)
+                val (userId, refreshResult) = refreshTokenService.rotate(rawToken)
                     ?: run {
                         call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Invalid or expired refresh token"))
                         return@post
@@ -433,9 +461,10 @@ fun Route.authRoutes(
                     }
 
                 call.respond(
-                    call.issueSessionCookies(
+                    call.respondWithSession(
                         jwtManager = jwtManager,
                         refreshTokenService = refreshTokenService,
+                        refreshResult = refreshResult,
                         userId = userId,
                         username = userInfo.username,
                         email = userInfo.email,
@@ -459,15 +488,11 @@ fun Route.authRoutes(
             }) {
                 val rawToken = call.request.cookies["refresh_token"]
                 if (rawToken != null) refreshTokenService.revoke(rawToken)
-                call.response.cookies.append(
-                    name = "refresh_token",
-                    value = "",
-                    httpOnly = true,
-                    secure = secureCookies,
-                    extensions = mapOf("SameSite" to "Strict"),
-                    path = "/api/auth",
-                    domain = cookieDomainOrNull,
-                    maxAge = 0
+                call.appendRefreshCookie(
+                    rawToken = "",
+                    secureCookies = secureCookies,
+                    cookieDomainOrNull = cookieDomainOrNull,
+                    maxAgeSeconds = 0
                 )
                 call.respond(HttpStatusCode.NoContent)
             }
@@ -526,14 +551,11 @@ fun Route.authRoutes(
                 refreshTokenService.revokeAll(userId)
 
                 val refreshResult = refreshTokenService.issue(userId)
-                call.response.cookies.append(
-                    name = "refresh_token",
-                    value = refreshResult.rawToken,
-                    httpOnly = true,
-                    secure = secureCookies,
-                    extensions = mapOf("SameSite" to "Strict"),
-                    path = "/api/auth",
-                    domain = cookieDomainOrNull
+                call.appendRefreshCookie(
+                    rawToken = refreshResult.rawToken,
+                    secureCookies = secureCookies,
+                    cookieDomainOrNull = cookieDomainOrNull,
+                    maxAgeSeconds = refreshTokenService.cookieMaxAgeSeconds
                 )
                 call.respond(HttpStatusCode.NoContent)
             }

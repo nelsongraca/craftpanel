@@ -21,6 +21,15 @@ class JwtManager(private val config: JwtConfig) {
         .withIssuer(config.issuer)
         .withAudience(config.audience)
         .withClaimPresence("sub")
+        .withClaim(TOKEN_TYPE_CLAIM, ACCESS_TOKEN_TYPE)
+        .build()
+
+    val tempVerifier: JWTVerifier = JWT.require(algorithm)
+        .withIssuer(config.issuer)
+        .withAudience(config.audience)
+        .withClaimPresence("sub")
+        .withClaim(TOKEN_TYPE_CLAIM, TOTP_CHALLENGE_TOKEN_TYPE)
+        .withClaim("totp_challenge", true)
         .build()
 
     fun generate(claims: TokenClaims): String {
@@ -29,6 +38,7 @@ class JwtManager(private val config: JwtConfig) {
             .withIssuer(config.issuer)
             .withAudience(config.audience)
             .withSubject(claims.userId.toString())
+            .withClaim(TOKEN_TYPE_CLAIM, ACCESS_TOKEN_TYPE)
             .withClaim("name", claims.name)
             .withClaim("email", claims.email)
             .withClaim("groups", claims.groups)
@@ -38,20 +48,24 @@ class JwtManager(private val config: JwtConfig) {
     }
 
     // Short-lived single-purpose token that proves the password step of a login
-    // but has no access rights. Verified against the standard verifier.
+    // but has no access rights. Verified against tempVerifier, never the access verifier.
     fun generateTotpTempToken(userId: Uuid): String {
         val now = Instant.now()
         return JWT.create()
             .withIssuer(config.issuer)
             .withAudience(config.audience)
             .withSubject(userId.toString())
+            .withClaim(TOKEN_TYPE_CLAIM, TOTP_CHALLENGE_TOKEN_TYPE)
             .withClaim("totp_challenge", true)
             .withIssuedAt(now)
-            .withExpiresAt(now.plusSeconds(tempTokenTtlSeconds))
+            .withExpiresAt(now.plusSeconds(TEMP_TOKEN_TTL_SECONDS))
             .sign(algorithm)
     }
 
     companion object {
-        const val tempTokenTtlSeconds = 60L
+        const val TEMP_TOKEN_TTL_SECONDS = 60L
+        const val TOKEN_TYPE_CLAIM = "token_type"
+        const val ACCESS_TOKEN_TYPE = "access"
+        const val TOTP_CHALLENGE_TOKEN_TYPE = "totp_challenge"
     }
 }
