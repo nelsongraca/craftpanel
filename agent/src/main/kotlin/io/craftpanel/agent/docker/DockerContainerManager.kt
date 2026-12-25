@@ -9,6 +9,7 @@ import io.craftpanel.common.ContainerNames
 import io.craftpanel.common.DockerLabels
 import io.craftpanel.common.PortProtocols
 import io.craftpanel.proto.*
+import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -166,16 +167,29 @@ class DockerContainerManager(
         return response.id
     }
 
-    override fun containerExists(containerName: String): Boolean = runCatching {
-        docker.inspectContainerCmd(containerName)
+    override fun observeContainer(containerName: String): ContainerObservation = try {
+        val info = docker.inspectContainerCmd(containerName)
             .exec()
-        true
-    }.getOrDefault(false)
-
-    override fun isRunning(containerName: String): Boolean = runCatching {
-        docker.inspectContainerCmd(containerName)
-            .exec().state?.running ?: false
-    }.getOrDefault(false)
+        val state = info.state
+        ContainerObservation.Present(
+            ContainerSnapshot(
+                running = state?.running ?: false,
+                lastRunMillis = completedRunMillis(
+                    startedAt = dockerEpochMillis(state?.startedAt),
+                    finishedAt = dockerEpochMillis(state?.finishedAt)
+                )
+            )
+        )
+    } catch (_: NotFoundException) {
+        ContainerObservation.Absent
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        ContainerObservation.Unavailable(e.message ?: "interrupted", e)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ContainerObservation.Unavailable(e.message ?: e.javaClass.simpleName, e)
+    }
 
     override fun pullImage(image: String) = pullImage(image, pullMaxImageAgeHours)
 
@@ -368,19 +382,6 @@ class DockerContainerManager(
     override fun getContainerId(containerName: String): String? = runCatching {
         docker.inspectContainerCmd(containerName)
             .exec().id
-    }.getOrNull()
-
-    override fun inspectContainer(containerName: String): ContainerSnapshot? = runCatching {
-        val info = docker.inspectContainerCmd(containerName)
-            .exec()
-        val state = info.state
-        ContainerSnapshot(
-            running = state?.running ?: false,
-            lastRunMillis = completedRunMillis(
-                startedAt = dockerEpochMillis(state?.startedAt),
-                finishedAt = dockerEpochMillis(state?.finishedAt)
-            )
-        )
     }.getOrNull()
 
     override fun execRconCommand(serverId: String, command: String) {

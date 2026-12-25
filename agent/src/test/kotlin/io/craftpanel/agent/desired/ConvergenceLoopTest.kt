@@ -5,6 +5,8 @@ import io.craftpanel.agent.config.RestartBudgetSettings
 import io.craftpanel.agent.config.RuntimeSettings
 import io.craftpanel.agent.config.RuntimeSettingsStore
 import io.craftpanel.agent.docker.ContainerManager
+import io.craftpanel.agent.docker.ContainerObservation
+import io.craftpanel.agent.docker.ContainerSnapshot
 import io.craftpanel.agent.docker.FakeContainerManager
 import io.craftpanel.agent.docker.NetworkManager
 import io.craftpanel.agent.docker.WatcherGate
@@ -363,6 +365,44 @@ class ConvergenceLoopTest :
             channel.statuses().last().status shouldBe ServerStatusUpdate.ServerStatus.UNHEALTHY
         }
 
+        test("a daemon-unavailable pre-decision observation skips convergence without budget or status changes") {
+            val cm = FakeContainerManager()
+            val store = DesiredStateStore()
+            val (channel, out) = newOutbound()
+            val loop = newLoop(cm, out, store = store)
+            cm.unavailableObservations = 1
+
+            runBlocking {
+                loop.applyDesired(desiredRunning(spec = startCmd())).join()
+
+                val state = store.get("srv-1")
+                state.restartCount shouldBe 0
+                state.lastAttemptEpochMillis shouldBe null
+                channel.statuses() shouldBe emptyList()
+
+                loop.reconcileAll()
+            }
+
+            cm.containers["craftpanel-srv-1"]?.state shouldBe FakeContainerManager.State.RUNNING
+            channel.statuses().last().status shouldBe ServerStatusUpdate.ServerStatus.HEALTHY
+        }
+
+        test("daemon unavailable during ensureRunning reports UNHEALTHY and creates nothing") {
+            val cm = FakeContainerManager()
+            val (channel, out) = newOutbound()
+            val loop = newLoop(cm, out)
+            var observations = 0
+            cm.beforeInspect = {
+                observations++
+                if (observations == 2) cm.unavailableObservations = 1
+            }
+
+            runBlocking { loop.applyDesired(desiredRunning(spec = startCmd())).join() }
+
+            channel.statuses().last().status shouldBe ServerStatusUpdate.ServerStatus.UNHEALTHY
+            cm.calls.any { it.startsWith("create:") } shouldBe false
+        }
+
         test("a transient host-port conflict is retried until the port frees up") {
             val cm = FakeContainerManager()
             cm.startPortConflicts = 2
@@ -517,8 +557,9 @@ class ConvergenceLoopTest :
             // Use a mockk that always fails on start to simulate repeated crashes.
             // The budget only counts when start doesn't succeed (markHealthy is skipped on failure).
             val cm = mockk<ContainerManager>(relaxed = true) {
-                every { containerExists(any()) } returns true
-                every { isRunning(any()) } returns false
+                every { observeContainer(any()) } returns ContainerObservation.Present(
+                    ContainerSnapshot(running = false)
+                )
                 every { startContainer(any()) } throws RuntimeException("crash-loop")
             }
             val (channel, out) = newOutbound()
@@ -588,7 +629,7 @@ class ConvergenceLoopTest :
             // A container that is absent after an attempt is a failed start, not first-time
             // provisioning: otherwise a create/pull loop retries forever and never reports.
             val cm = mockk<ContainerManager>(relaxed = true) {
-                every { containerExists(any()) } returns false
+                every { observeContainer(any()) } returns ContainerObservation.Absent
                 every { createContainer(any()) } throws RuntimeException("image not available")
             }
             val (channel, out) = newOutbound()

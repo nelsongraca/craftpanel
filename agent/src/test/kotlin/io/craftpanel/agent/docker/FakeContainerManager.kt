@@ -24,7 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * | stopContainer    | no-op                       | → STOPPED (throws if [failStop])      | markStopping (always)         |
  * | killContainer    | no-op                       | → STOPPED                             | markStopping (always)         |
  * | removeContainer  | no-op                       | entry gone                            | markStopping + markRemoved    |
- * | containerExists  | false                       | true                                  | —                             |
+ * | observeContainer | Absent                      | Present(snapshot)                     | —                             |
  */
 class FakeContainerManager(private val containerNamePrefix: String = "craftpanel") : ContainerManager {
 
@@ -75,10 +75,13 @@ class FakeContainerManager(private val containerNamePrefix: String = "craftpanel
     var swarmActive = false
 
     /**
-     * Optional hook invoked at the start of [inspectContainer]. Lets a test hold a converge inside
+     * Optional hook invoked at the start of [observeContainer]. Lets a test hold a converge inside
      * a Docker call so a second envelope can race it deterministically.
      */
     var beforeInspect: (() -> Unit)? = null
+
+    /** Number of upcoming [observeContainer] calls that answer `Unavailable` before behaving normally. */
+    var unavailableObservations: Int = 0
 
     private val names = ContainerNames(containerNamePrefix)
 
@@ -95,16 +98,6 @@ class FakeContainerManager(private val containerNamePrefix: String = "craftpanel
             if (cmd.dockerNetwork.isNotEmpty()) it.networks.add(cmd.dockerNetwork)
         }
         return idOf(cmd.containerName)
-    }
-
-    override fun containerExists(containerName: String): Boolean {
-        calls.add("exists:$containerName")
-        return containers.containsKey(containerName)
-    }
-
-    override fun isRunning(containerName: String): Boolean {
-        calls.add("isRunning:$containerName")
-        return containers[containerName]?.state == State.RUNNING
     }
 
     override fun pullImage(image: String) {
@@ -198,13 +191,19 @@ class FakeContainerManager(private val containerNamePrefix: String = "craftpanel
         return containers[containerName]?.let { idOf(containerName) }
     }
 
-    override fun inspectContainer(containerName: String): ContainerSnapshot? {
+    override fun observeContainer(containerName: String): ContainerObservation {
         calls.add("inspect:$containerName")
         beforeInspect?.invoke()
-        val entry = containers[containerName] ?: return null
-        return ContainerSnapshot(
-            running = entry.state == State.RUNNING,
-            lastRunMillis = entry.lastRunMillis()
+        if (unavailableObservations > 0) {
+            unavailableObservations--
+            return ContainerObservation.Unavailable("injected daemon failure")
+        }
+        val entry = containers[containerName] ?: return ContainerObservation.Absent
+        return ContainerObservation.Present(
+            ContainerSnapshot(
+                running = entry.state == State.RUNNING,
+                lastRunMillis = entry.lastRunMillis()
+            )
         )
     }
 

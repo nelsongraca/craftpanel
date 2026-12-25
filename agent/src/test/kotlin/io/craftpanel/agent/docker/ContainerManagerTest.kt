@@ -564,7 +564,7 @@ class ContainerManagerTest :
             forced shouldBe 0
         }
 
-        test("inspectContainer reports whether the container is running") {
+        test("observeContainer reports whether the container is running") {
             val state = mockk<InspectContainerResponse.ContainerState>(relaxed = true)
             every { state.running } returns true
             val inspectResponse = mockk<InspectContainerResponse>(relaxed = true)
@@ -573,10 +573,11 @@ class ContainerManagerTest :
             every { docker.inspectContainerCmd("craftpanel-srv-1") } returns inspectCmd
             every { inspectCmd.exec() } returns inspectResponse
 
-            manager.inspectContainer("craftpanel-srv-1")!!.running shouldBe true
+            val observation = manager.observeContainer("craftpanel-srv-1")
+            observation shouldBe ContainerObservation.Present(ContainerSnapshot(running = true))
         }
 
-        test("inspectContainer measures the last completed run from StartedAt/FinishedAt") {
+        test("observeContainer measures the last completed run from StartedAt/FinishedAt") {
             val state = mockk<InspectContainerResponse.ContainerState>(relaxed = true)
             every { state.running } returns false
             every { state.startedAt } returns "2026-01-01T00:00:00.000000000Z"
@@ -587,10 +588,13 @@ class ContainerManagerTest :
             every { docker.inspectContainerCmd("craftpanel-srv-1") } returns inspectCmd
             every { inspectCmd.exec() } returns inspectResponse
 
-            manager.inspectContainer("craftpanel-srv-1")!!.lastRunMillis shouldBe 10 * 60 * 1000L
+            val observation = manager.observeContainer("craftpanel-srv-1")
+            observation shouldBe ContainerObservation.Present(
+                ContainerSnapshot(running = false, lastRunMillis = 10 * 60 * 1000L)
+            )
         }
 
-        test("inspectContainer treats Docker's zero-time timestamps as no completed run") {
+        test("observeContainer treats Docker's zero-time timestamps as no completed run") {
             // A created-but-never-started container reports 0001-01-01 for both fields; reading that
             // as a real instant would look like a 2000-year stable run and reset the crash budget.
             val state = mockk<InspectContainerResponse.ContainerState>(relaxed = true)
@@ -603,10 +607,13 @@ class ContainerManagerTest :
             every { docker.inspectContainerCmd("craftpanel-srv-1") } returns inspectCmd
             every { inspectCmd.exec() } returns inspectResponse
 
-            manager.inspectContainer("craftpanel-srv-1")!!.lastRunMillis shouldBe null
+            val observation = manager.observeContainer("craftpanel-srv-1")
+            observation shouldBe ContainerObservation.Present(
+                ContainerSnapshot(running = false, lastRunMillis = null)
+            )
         }
 
-        test("inspectContainer has no completed run while the container is running") {
+        test("observeContainer has no completed run while the container is running") {
             val state = mockk<InspectContainerResponse.ContainerState>(relaxed = true)
             every { state.running } returns true
             every { state.startedAt } returns "2026-01-01T00:00:00Z"
@@ -617,14 +624,27 @@ class ContainerManagerTest :
             every { docker.inspectContainerCmd("craftpanel-srv-1") } returns inspectCmd
             every { inspectCmd.exec() } returns inspectResponse
 
-            manager.inspectContainer("craftpanel-srv-1")!!.lastRunMillis shouldBe null
+            val observation = manager.observeContainer("craftpanel-srv-1")
+            observation shouldBe ContainerObservation.Present(
+                ContainerSnapshot(running = true, lastRunMillis = null)
+            )
         }
 
-        test("inspectContainer returns null when the container does not exist") {
+        test("observeContainer returns Absent when the container does not exist") {
             val inspectCmd = mockk<InspectContainerCmd>(relaxed = true)
             every { docker.inspectContainerCmd("missing") } returns inspectCmd
             every { inspectCmd.exec() } throws NotFoundException("no such container")
 
-            manager.inspectContainer("missing") shouldBe null
+            manager.observeContainer("missing") shouldBe ContainerObservation.Absent
+        }
+
+        test("observeContainer returns Unavailable when the daemon fails to answer") {
+            val inspectCmd = mockk<InspectContainerCmd>(relaxed = true)
+            every { docker.inspectContainerCmd("craftpanel-srv-1") } returns inspectCmd
+            val failure = RuntimeException("daemon timeout")
+            every { inspectCmd.exec() } throws failure
+
+            val observation = manager.observeContainer("craftpanel-srv-1")
+            observation shouldBe ContainerObservation.Unavailable("daemon timeout", failure)
         }
     })

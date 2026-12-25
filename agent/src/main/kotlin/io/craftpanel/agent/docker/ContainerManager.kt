@@ -24,6 +24,26 @@ data class ContainerSnapshot(
 )
 
 /**
+ * Outcome of observing a managed container in Docker. Distinguishes a container that genuinely
+ * does not exist from a Docker daemon that could not answer — the convergence decision must skip
+ * (not treat as absent and recreate) on a daemon/transport failure.
+ */
+sealed interface ContainerObservation {
+
+    /** Docker confirmed the container does not exist. */
+    data object Absent : ContainerObservation
+
+    /** Docker answered with the container's live snapshot. */
+    data class Present(val snapshot: ContainerSnapshot) : ContainerObservation
+
+    /** Docker could not answer (daemon/transport failure); [cause] carries the original error. */
+    data class Unavailable(val reason: String, val cause: Throwable? = null) : ContainerObservation
+}
+
+/** Thrown when Docker cannot be observed while a converge requires the container's state. */
+class ContainerUnavailableException(reason: String, cause: Throwable? = null) : RuntimeException("Container daemon unavailable: $reason", cause)
+
+/**
  * Minimal identity of a running managed container, taken from a single Docker list call.
  */
 data class RunningContainer(val serverId: String, val containerId: String)
@@ -44,10 +64,12 @@ interface ContainerManager {
 
     fun createContainer(cmd: StartContainerCommand): String
 
-    fun containerExists(containerName: String): Boolean
-
-    /** True iff the container exists AND its state is running. */
-    fun isRunning(containerName: String): Boolean
+    /**
+     * Observes the container's actual state. Only a `NotFoundException` from Docker means
+     * [ContainerObservation.Absent]; any transport/daemon failure is
+     * [ContainerObservation.Unavailable] so convergence skips instead of recreating.
+     */
+    fun observeContainer(containerName: String): ContainerObservation
 
     /**
      * Ensures [image] is available locally, pulling it when the recorded copy is missing or older
@@ -76,9 +98,6 @@ interface ContainerManager {
     fun getContainerNetworkNames(containerName: String): List<String>
 
     fun getContainerId(containerName: String): String?
-
-    /** Inspect the container's actual configuration, or null when it does not exist. */
-    fun inspectContainer(containerName: String): ContainerSnapshot?
 
     fun execRconCommand(serverId: String, command: String)
 

@@ -2,7 +2,8 @@ package io.craftpanel.agent.desired
 
 import io.craftpanel.agent.config.AgentConfig
 import io.craftpanel.agent.docker.ContainerManager
-import io.craftpanel.agent.docker.ContainerSnapshot
+import io.craftpanel.agent.docker.ContainerObservation
+import io.craftpanel.agent.docker.ContainerUnavailableException
 import io.craftpanel.agent.docker.NetworkManager
 import io.craftpanel.agent.grpc.handlers.SymlinkMaintainer
 import io.craftpanel.agent.grpc.handlers.serverDataRoot
@@ -42,8 +43,8 @@ class ContainerOperator(
 
     private val log = LoggerFactory.getLogger(ContainerOperator::class.java)
 
-    /** Inspect the live container's config, or null when it does not exist. */
-    fun inspect(containerName: String): ContainerSnapshot? = containerManager.inspectContainer(containerName)
+    /** Observe the live container's state: present snapshot, absent, or daemon unavailable. */
+    fun observe(containerName: String): ContainerObservation = containerManager.observeContainer(containerName)
 
     /** Server ids whose container is currently running — one Docker call, for the reconcile sweep. */
     suspend fun runningServerIds(): Set<String> = withContext(Dispatchers.IO) {
@@ -60,7 +61,11 @@ class ContainerOperator(
     suspend fun ensureRunning(spec: StartContainerCommand) {
         val containerName = spec.containerName
         val dataDir = ServerPaths.dataDir(config.hostDataBasePath, spec.serverId, spec.dataDirName)
-        val exists = withContext(Dispatchers.IO) { containerManager.containerExists(containerName) }
+        val observation = withContext(Dispatchers.IO) { containerManager.observeContainer(containerName) }
+        if (observation is ContainerObservation.Unavailable) {
+            throw ContainerUnavailableException(observation.reason, observation.cause)
+        }
+        val exists = observation is ContainerObservation.Present
         log.info("Converge: recreate container $containerName (exists=$exists)")
         // Only servers carrying an mc-router routing label need the router. Block on it first so the
         // label routes the moment the container is up instead of waiting for the next supervisor tick.

@@ -855,10 +855,25 @@ where `SpecDiff` is `Match` or `Mismatch(reasons)` with `SpecDiffReason` ∈ `IM
   when a recreate is decided — replacing the old reason-less `matches(): Boolean`.
 - `stop_command` is never compared (agent-side action, not container config); an empty spec field
   means "not managed" and its snapshot counterpart is not checked.
-- `DockerContainerManager.inspectContainer` (docker-inspect → `ContainerSnapshot`) now has its own
+- `DockerContainerManager.observeContainer` (docker inspect → `ContainerObservation.Present(ContainerSnapshot)`,
+  `Absent` on `NotFoundException`, `Unavailable` on daemon/transport failure) now has its own
   test with a constructed inspect response — the untested half the `FakeContainerManager` mirror
   could never cover.
 - See architecture review 2026-09-16, candidate 4.
+
+### Container observation seam (agent)
+
+`ContainerManager.observeContainer(name): ContainerObservation` is the one observation seam for
+the desired-state hot path, replacing `containerExists`, `isRunning`, and nullable
+`inspectContainer`. Sealed outcomes: `Absent` (only Docker `NotFoundException`),
+`Present(ContainerSnapshot)` (running + last completed run duration), and
+`Unavailable(reason, cause)` (daemon/transport failure).
+
+- `ContainerOperator.observe` forwards it; `ConvergenceLoop.converge` skips silently on
+  `Unavailable` (no store write, restart-budget increment, or status emission).
+- `ContainerOperator.ensureRunning` throws `ContainerUnavailableException` on `Unavailable`, so the
+  existing `withStatus` wrapper reports `UNHEALTHY` instead of creating a container.
+- `FakeContainerManager` mirrors the three outcomes and can inject daemon failures.
 
 ### WatcherGate (agent)
 

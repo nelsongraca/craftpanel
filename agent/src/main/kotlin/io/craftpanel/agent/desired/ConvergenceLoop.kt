@@ -2,6 +2,7 @@ package io.craftpanel.agent.desired
 
 import io.craftpanel.agent.config.RestartBudgetSettings
 import io.craftpanel.agent.config.RuntimeSettingsStore
+import io.craftpanel.agent.docker.ContainerObservation
 import io.craftpanel.agent.docker.PlayerCountProbe
 import io.craftpanel.agent.docker.WatcherGate
 import io.craftpanel.agent.runtime.OutboundSink
@@ -236,15 +237,33 @@ class ConvergenceLoop(
         if (state.desired == ServerDesiredState.Desired.DESIRED_UNSPECIFIED) return
         val containerName = state.spec?.containerName ?: names.container(serverId)
         // One Docker inspect answers presence and run state. Every start recreates, so the live
-        // container's config never needs comparing to the spec.
-        val snapshot = operator.inspect(containerName)
-        val containerPresent = snapshot != null
-        val running = snapshot?.running == true
-        val actual = ActualState(
-            containerPresent = containerPresent,
-            running = running,
-            lastRunMillis = snapshot?.lastRunMillis
-        )
+        // container's config never needs comparing to the spec. A daemon failure skips convergence
+        // silently: no store write, budget increment, or status emission.
+        val observation = operator.observe(containerName)
+        if (observation is ContainerObservation.Unavailable) {
+            log.warn("Converge {} skipped — Docker unavailable: {}", serverId, observation.reason)
+            return
+        }
+        val actual = when (observation) {
+            ContainerObservation.Absent -> ActualState(
+                containerPresent = false,
+                running = false,
+                lastRunMillis = null
+            )
+
+            is ContainerObservation.Present -> {
+                val snapshot = observation.snapshot
+                ActualState(
+                    containerPresent = true,
+                    running = snapshot.running,
+                    lastRunMillis = snapshot.lastRunMillis
+                )
+            }
+
+            is ContainerObservation.Unavailable -> error("handled above")
+        }
+        val containerPresent = actual.containerPresent
+        val running = actual.running
         // The restart budget is install-wide and lives in the runtime settings snapshot, not on the
         // per-server envelope; overlay it here so the machine stays pure and never reads the store.
         val budget = runtimeSettings.current().restartBudget.toProto()
