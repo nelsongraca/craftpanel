@@ -26,7 +26,8 @@ class ControlStreamHandler(
     private val containerManager: ContainerManager,
     private val routerSupervisor: RouterSupervisor,
     private val dispatcher: CommandDispatcher,
-    private val out: AgentOutbound
+    private val out: AgentOutbound,
+    private val nodeKey: String
 ) {
 
     private val log = LoggerFactory.getLogger(ControlStreamHandler::class.java)
@@ -37,9 +38,7 @@ class ControlStreamHandler(
         // Send NodeStateSnapshot as the first message. It is buffered on the realtime lane BEFORE
         // the request flow starts, so no telemetry frame can precede it in the stream.
         val snapshot = buildStateSnapshot()
-        out.send {
-            nodeState = snapshot
-        }
+        sendOpeningSnapshot(out, snapshot)
         log.info(
             "Sent NodeStateSnapshot with ${snapshot.containersCount} containers: {}",
             snapshot.containersList.joinToString { "${it.serverId.ifEmpty { "?" }}=${it.runState}" }
@@ -61,6 +60,15 @@ class ControlStreamHandler(
         stream.collect { msg ->
             log.debug("Received master command: {}", msg.payloadCase)
             dispatcher.dispatch(msg, out, this)
+        }
+    }
+
+    /** Sends the opening snapshot carrying the node key. This is the only message that authenticates. */
+    internal suspend fun sendOpeningSnapshot(out: AgentOutbound, snapshot: NodeStateSnapshot) {
+        val key = nodeKey
+        out.send {
+            this.nodeKey = key
+            nodeState = snapshot
         }
     }
 

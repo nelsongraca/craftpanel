@@ -274,6 +274,10 @@ message MasterMessage {
 message AgentMessage {
   string node_id = 1;
 
+  // Raw node key presented on the first message of a control stream. Master verifies it
+  // against Nodes.token_hash and binds the stream to that node; never logged.
+  string node_key = 27;
+
   // Field 22 was the single-file UploadFileResponse; replaced by the framed
   // multi-file `upload_files_response` below.
   reserved 22;

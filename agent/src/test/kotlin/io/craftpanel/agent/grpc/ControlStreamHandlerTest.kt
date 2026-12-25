@@ -64,7 +64,8 @@ class ControlStreamHandlerTest :
                 runtimeSettings = mockk(relaxed = true),
                 routerSupervisor = routerSupervisor
             ),
-            out = mockk(relaxed = true)
+            out = mockk(relaxed = true),
+            nodeKey = identity.nodeKey
         )
 
         var tempDir: File = File("")
@@ -114,6 +115,23 @@ class ControlStreamHandlerTest :
             every { containerManager.listContainers() } returns emptyList()
 
             handler.buildStateSnapshot().containersCount shouldBe 0
+        }
+
+        // opening message authentication
+        test("opening snapshot carries the node key and subsequent messages do not") {
+            runBlocking {
+                val realOutbound = newOutbound()
+
+                handler.sendOpeningSnapshot(realOutbound, nodeStateSnapshot { })
+
+                val opening = outboundChannel.messages().single()
+                opening.nodeKey shouldBe identity.nodeKey
+                opening.hasNodeState().shouldBeTrue()
+
+                realOutbound.tryRouterStatus(running = true, updateAvailable = false)
+                val next = outboundChannel.messages().single()
+                next.nodeKey shouldBe ""
+            }
         }
 
         // handleRemove

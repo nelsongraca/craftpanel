@@ -34,6 +34,9 @@ data class IdentifiedNode(val status: NodeStatus, val nodeId: Uuid?)
 /** Thrown by [NodeRegistrationService.requireActive] when a node is not `ACTIVE`. Mapped to gRPC by the transport. */
 class NodeNotActiveException(message: String) : Exception(message)
 
+/** Thrown by [NodeRegistrationService.authenticateNode] when the presented credentials do not match the node. */
+class NodeAuthenticationException(message: String) : Exception(message)
+
 /**
  * The one owner of node identity: registration, identification, active-node enforcement, and the node
  * key minting/hashing. Reads via [NodeRepository], writes via Exposed entities inside its own
@@ -112,6 +115,21 @@ class NodeRegistrationService(private val nodeConfig: NodeConfig, private val no
         }
         log.info("Node identified: ${existing?.id ?: ""} — $status")
         return IdentifiedNode(status, existing?.id)
+    }
+
+    /**
+     * Authenticates a control-stream opening message: verifies the raw node key against the claimed node id
+     * and requires the node to be `ACTIVE`. Returns the canonical node id from the key's DB record.
+     */
+    fun authenticateNode(rawKey: String, claimedNodeId: Uuid): Uuid {
+        if (rawKey.isBlank()) throw NodeAuthenticationException("Invalid node credentials")
+        val node = nodeRepository.findByTokenHash(hashKey(rawKey))
+        if (node == null || node.id != claimedNodeId) {
+            throw NodeAuthenticationException("Invalid node credentials")
+        }
+        val status = NodeStatus.fromDb(node.status)
+        if (status != NodeStatus.ACTIVE) throw NodeNotActiveException(inactiveReason(node.id, status))
+        return node.id
     }
 
     /** Throws [NodeNotActiveException] if the node is not `ACTIVE`. Called on the first control-stream message. */

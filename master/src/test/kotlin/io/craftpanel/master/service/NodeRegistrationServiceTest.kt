@@ -7,9 +7,9 @@ import io.craftpanel.master.domain.NodeStatus
 import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
-import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.string.shouldContain
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.uuid.Uuid
@@ -92,6 +92,57 @@ class NodeRegistrationServiceTest :
 
             setStatus(registered.nodeId, NodeStatus.ACTIVE)
             service.requireActive(registered.nodeId)
+        }
+
+        test("authenticateNode accepts an ACTIVE node with matching key and id") {
+            val registered = service.register("test-token", metadata())
+            setStatus(registered.nodeId, NodeStatus.ACTIVE)
+
+            service.authenticateNode(registered.rawKey, registered.nodeId) shouldBe registered.nodeId
+        }
+
+        test("authenticateNode rejects a wrong key") {
+            val registered = service.register("test-token", metadata())
+            setStatus(registered.nodeId, NodeStatus.ACTIVE)
+
+            shouldThrow<NodeAuthenticationException> {
+                service.authenticateNode("wrong-key", registered.nodeId)
+            }
+        }
+
+        test("authenticateNode rejects a blank key") {
+            val registered = service.register("test-token", metadata())
+            setStatus(registered.nodeId, NodeStatus.ACTIVE)
+
+            shouldThrow<NodeAuthenticationException> {
+                service.authenticateNode("", registered.nodeId)
+            }
+        }
+
+        test("authenticateNode rejects a valid key paired with another node's id") {
+            val first = service.register("test-token", metadata("node-1"))
+            val second = service.register("test-token", metadata("node-2"))
+            setStatus(first.nodeId, NodeStatus.ACTIVE)
+            setStatus(second.nodeId, NodeStatus.ACTIVE)
+
+            shouldThrow<NodeAuthenticationException> {
+                service.authenticateNode(first.rawKey, second.nodeId)
+            }
+        }
+
+        test("authenticateNode throws NodeNotActiveException for PENDING and REJECTED nodes with correct credentials") {
+            val pending = service.register("test-token", metadata())
+            val pendingFailure = shouldThrow<NodeNotActiveException> {
+                service.authenticateNode(pending.rawKey, pending.nodeId)
+            }
+            pendingFailure.message shouldContain "pending admin approval"
+
+            val rejected = service.register("test-token", metadata("node-rejected"))
+            setStatus(rejected.nodeId, NodeStatus.REJECTED)
+            val rejectedFailure = shouldThrow<NodeNotActiveException> {
+                service.authenticateNode(rejected.rawKey, rejected.nodeId)
+            }
+            rejectedFailure.message shouldContain "rejected"
         }
 
         test("isActive is true only for an ACTIVE node key") {

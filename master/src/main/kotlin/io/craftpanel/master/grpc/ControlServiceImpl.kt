@@ -3,6 +3,7 @@ package io.craftpanel.master.grpc
 import io.craftpanel.master.domain.*
 import io.craftpanel.master.grpc.handlers.*
 import io.craftpanel.master.service.AgentRuntimeSettingsService
+import io.craftpanel.master.service.NodeAuthenticationException
 import io.craftpanel.master.service.NodeNotActiveException
 import io.craftpanel.master.service.NodeRegistrationService
 import io.craftpanel.master.service.NodeStateReconciler
@@ -84,11 +85,15 @@ class ControlServiceImpl(
         try {
             requests.collect { msg ->
                 log.info("control stream msg: nodeId=${msg.nodeId}, hasNodeState=${msg.hasNodeState()}, hasNodeMetrics=${msg.hasNodeMetrics()}")
-                if (connectedNodeId.get() == null) {
+                val current = connectedNodeId.get()
+                if (current == null) {
                     // Auth failure (e.g. PENDING/REJECTED node) MUST propagate — it closes the stream.
-                    authenticate(msg.nodeId, outChannel)
-                    connectedNodeId.set(msg.nodeId)
+                    connectedNodeId.set(authenticate(msg, outChannel))
+                } else if (msg.nodeId != current) {
+                    throw StatusException(Status.PERMISSION_DENIED.withDescription("Node identity mismatch"))
                 }
+                // Handlers may trust msg.nodeId: every dispatched message is proven to match the
+                // authenticated stream identity (checked above before dispatch).
                 // A handler throw must never tear down the bidirectional stream: an uncaught
                 // exception propagates through channelFlow and deregisters the agent, forcing a
                 // reconnect (and a window where sendToNode fails). Re-throw cancellation only.
@@ -120,13 +125,18 @@ class ControlServiceImpl(
         }
     }
 
-    private fun authenticate(nodeId: String, outChannel: SendChannel<MasterMessage>) {
-        try {
-            nodeRegistrationService.requireActive(Uuid.parse(nodeId))
+    private fun authenticate(msg: AgentMessage, outChannel: SendChannel<MasterMessage>): String {
+        val canonicalNodeId = try {
+            nodeRegistrationService.authenticateNode(msg.nodeKey, Uuid.parse(msg.nodeId))
+        } catch (e: NodeAuthenticationException) {
+            throw StatusException(Status.UNAUTHENTICATED.withDescription(e.message))
         } catch (e: NodeNotActiveException) {
             throw StatusException(Status.PERMISSION_DENIED.withDescription(e.message))
-        }
-        registry.register(nodeId, outChannel)
+        } catch (_: IllegalArgumentException) {
+            throw StatusException(Status.UNAUTHENTICATED.withDescription("Invalid node credentials"))
+        }.toString()
+        registry.register(canonicalNodeId, outChannel)
+        return canonicalNodeId
     }
 
     private suspend fun dispatch(msg: AgentMessage, lastMetricsAt: AtomicReference<Instant>, lastEmittedHealth: AtomicReference<NodeHealth?>) {

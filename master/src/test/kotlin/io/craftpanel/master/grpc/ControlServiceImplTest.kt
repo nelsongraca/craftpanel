@@ -33,6 +33,7 @@ class ControlServiceImplTest :
     FunSpec({
         val repos = TestRepositories()
         val nodeRepository = NodeRepositoryImpl()
+        val registrationService = createTestNodeRegistrationService(nodeRepository = nodeRepository)
         val reconciler = NodeStateReconciler(nodeRepository)
         val agentEvents = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 1024)
         val dataOpContext = DataOpContext(ConcurrentHashMap(), ConcurrentHashMap())
@@ -48,7 +49,7 @@ class ControlServiceImplTest :
         val registry = AgentRegistry(agentEvents, repos.serverRepository, repos.backupRepository)
         val service = ControlServiceImpl(
             nodeStateReconciler = reconciler,
-            nodeRegistrationService = createTestNodeRegistrationService(nodeRepository = nodeRepository),
+            nodeRegistrationService = registrationService,
             registry = registry,
             dataOpContext = dataOpContext,
             nodeStateHandler = nodeStateHandler,
@@ -77,20 +78,25 @@ class ControlServiceImplTest :
         // helpers
         // -------------------------------------------------------------------------
 
-        fun createNode(status: String = "ACTIVE", health: String = "HEALTHY"): Uuid = transaction {
-            Nodes.insert {
-                it[Nodes.hostname] = "test-node-${Uuid.random()}"
-                it[Nodes.displayName] = "Test Node"
-                it[Nodes.publicIp] = "1.2.3.4"
-                it[Nodes.privateIp] = "10.0.0.1"
-                it[Nodes.tokenHash] = Uuid.random()
-                    .toString()
-                    .replace("-", "")
-                    .padEnd(64, '0')
-                it[Nodes.status] = status
-                it[Nodes.health] = health
-            }[Nodes.id].let { Uuid.parse(it.toString()) }
+        val rawKeys = ConcurrentHashMap<Uuid, String>()
+
+        fun createNode(status: String = "ACTIVE", health: String = "HEALTHY", rawKey: String = registrationService.mintKey()): Uuid {
+            val nodeId = transaction {
+                Nodes.insert {
+                    it[Nodes.hostname] = "test-node-${Uuid.random()}"
+                    it[Nodes.displayName] = "Test Node"
+                    it[Nodes.publicIp] = "1.2.3.4"
+                    it[Nodes.privateIp] = "10.0.0.1"
+                    it[Nodes.tokenHash] = registrationService.hashKey(rawKey)
+                    it[Nodes.status] = status
+                    it[Nodes.health] = health
+                }[Nodes.id].let { Uuid.parse(it.toString()) }
+            }
+            rawKeys[nodeId] = rawKey
+            return nodeId
         }
+
+        fun nodeKey(nodeId: Uuid): String = rawKeys.getValue(nodeId)
 
         fun createServer(nodeId: Uuid, status: String = "STOPPED"): Uuid = transaction {
             Servers.insert {
@@ -120,6 +126,7 @@ class ControlServiceImplTest :
                     emit(
                         agentMessage {
                             this.nodeId = nodeId.toString()
+                            this.nodeKey = nodeKey(nodeId)
                             nodeState = nodeStateSnapshot { }
                         }
                     )
@@ -148,6 +155,7 @@ class ControlServiceImplTest :
                     emit(
                         agentMessage {
                             this.nodeId = nodeId.toString()
+                            this.nodeKey = nodeKey(nodeId)
                             nodeState = nodeStateSnapshot { routerRunning = true }
                         }
                     )
@@ -177,6 +185,7 @@ class ControlServiceImplTest :
                     emit(
                         agentMessage {
                             this.nodeId = nodeId.toString()
+                            this.nodeKey = nodeKey(nodeId)
                             nodeState = nodeStateSnapshot { routerRunning = false }
                         }
                     )
@@ -206,6 +215,7 @@ class ControlServiceImplTest :
                     emit(
                         agentMessage {
                             this.nodeId = nodeId.toString()
+                            this.nodeKey = nodeKey(nodeId)
                             nodeState = nodeStateSnapshot { routerRunning = true }
                         }
                     )
@@ -218,6 +228,115 @@ class ControlServiceImplTest :
                 collectJob.cancel()
 
                 (emitted.any { it.nodeId == nodeId.toString() && it.health == NodeHealth.HEALTHY }) shouldBe true
+            }
+        }
+
+        // -------------------------------------------------------------------------
+        // control stream — node key authentication and stream identity pinning
+        // -------------------------------------------------------------------------
+
+        test("control stream rejects a missing node_key with UNAUTHENTICATED") {
+            runBlocking {
+                val nodeId = createNode(status = "ACTIVE")
+
+                val agentMessages = flow {
+                    emit(
+                        agentMessage {
+                            this.nodeId = nodeId.toString()
+                            nodeState = nodeStateSnapshot { }
+                        }
+                    )
+                }
+
+                val ex = shouldThrow<io.grpc.StatusException> {
+                    service.control(agentMessages).collect { }
+                }
+                ex.status.code shouldBe io.grpc.Status.Code.UNAUTHENTICATED
+                registry.isConnected(nodeId.toString()) shouldBe false
+            }
+        }
+
+        test("control stream rejects a wrong node_key with UNAUTHENTICATED and emits no events") {
+            runBlocking {
+                val nodeId = createNode(status = "ACTIVE")
+                val emitted = mutableListOf<AgentEvent.NodeStatusEvent>()
+                val collectJob = launch {
+                    registry.agentEvents.filterIsInstance<AgentEvent.NodeStatusEvent>()
+                        .collect { emitted.add(it) }
+                }
+
+                val agentMessages = flow {
+                    emit(
+                        agentMessage {
+                            this.nodeId = nodeId.toString()
+                            nodeKey = "wrong-key"
+                            nodeState = nodeStateSnapshot { }
+                        }
+                    )
+                }
+
+                val ex = shouldThrow<io.grpc.StatusException> {
+                    service.control(agentMessages).collect { }
+                }
+                delay(100.milliseconds)
+                collectJob.cancel()
+
+                ex.status.code shouldBe io.grpc.Status.Code.UNAUTHENTICATED
+                registry.isConnected(nodeId.toString()) shouldBe false
+                emitted.isEmpty() shouldBe true
+            }
+        }
+
+        test("control stream rejects an active node key paired with another node's node_id") {
+            runBlocking {
+                val first = createNode(status = "ACTIVE")
+                val second = createNode(status = "ACTIVE")
+
+                val agentMessages = flow {
+                    emit(
+                        agentMessage {
+                            nodeId = second.toString()
+                            nodeKey = nodeKey(first)
+                            nodeState = nodeStateSnapshot { }
+                        }
+                    )
+                }
+
+                val ex = shouldThrow<io.grpc.StatusException> {
+                    service.control(agentMessages).collect { }
+                }
+                ex.status.code shouldBe io.grpc.Status.Code.UNAUTHENTICATED
+                registry.isConnected(first.toString()) shouldBe false
+                registry.isConnected(second.toString()) shouldBe false
+            }
+        }
+
+        test("control stream rejects a later message with a different node_id") {
+            runBlocking {
+                val nodeId = createNode(status = "ACTIVE")
+                val otherNodeId = createNode(status = "ACTIVE")
+
+                val agentMessages = flow {
+                    emit(
+                        agentMessage {
+                            this.nodeId = nodeId.toString()
+                            this.nodeKey = nodeKey(nodeId)
+                            nodeState = nodeStateSnapshot { }
+                        }
+                    )
+                    emit(
+                        agentMessage {
+                            this.nodeId = otherNodeId.toString()
+                            nodeState = nodeStateSnapshot { }
+                        }
+                    )
+                }
+
+                val ex = shouldThrow<io.grpc.StatusException> {
+                    service.control(agentMessages).collect { }
+                }
+                ex.status.code shouldBe io.grpc.Status.Code.PERMISSION_DENIED
+                ex.status.description shouldBe "Node identity mismatch"
             }
         }
 

@@ -223,7 +223,8 @@ val agentModule = module {
                 containerManager = get(),
                 routerSupervisor = get(),
                 dispatcher = get(),
-                out = get()
+                out = get(),
+                nodeKey = get<NodeIdentity>().nodeKey
             )
         }
     }
