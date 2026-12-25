@@ -1,8 +1,17 @@
 import {withSerwist} from "@serwist/turbopack";
 import type {NextConfig} from "next";
+import path from "node:path";
+
+// Pin the workspace root to this frontend directory. Next otherwise walks up looking for
+// lockfiles, and a sibling root lockfile moves the standalone server to
+// `.next/standalone/frontend/server.js`, breaking the container's `node server.js` entrypoint.
+// Next requires turbopack.root and outputFileTracingRoot to hold the same absolute value.
+const frontendRoot = path.resolve(__dirname);
 
 const nextConfig: NextConfig = {
     output: "standalone",
+    turbopack: {root: frontendRoot},
+    outputFileTracingRoot: frontendRoot,
     // Dev-only: allow accessing the dev server (HMR/client chunks) from a LAN IP,
     // e.g. testing responsive layout on a phone. Set DEV_ALLOWED_ORIGINS=ip1,ip2.
     allowedDevOrigins: process.env.DEV_ALLOWED_ORIGINS?.split(",").filter(Boolean) ?? [],
