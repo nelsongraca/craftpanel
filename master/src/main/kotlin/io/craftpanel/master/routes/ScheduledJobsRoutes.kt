@@ -82,6 +82,8 @@ fun Route.scheduledJobsRoutes(jobService: ScheduledJobService) {
             }) {
                 val auth = call.requireServerPermission(Permission.SERVER_CRON)
                 val jobId = call.parseJobId() ?: return@patch call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid job ID"))
+                val type = jobService.getType(auth.serverId, jobId)
+                call.requireServerPermission(auth.serverId, type.requiredPermission())
                 val req = call.receive<UpdateScheduledJobRequest>()
                 call.respond(jobService.update(auth.serverId, jobId, req))
             }

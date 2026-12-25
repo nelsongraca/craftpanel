@@ -209,6 +209,76 @@ class ScheduledJobsRoutesTest :
             }
         }
 
+        test("update RCON job requires server.console and leaves the job unchanged on denial") {
+            testApplication {
+                testApp { _ -> configureJobsTest() }
+                val client = jsonClient()
+                val creatorId = createUser("creator@example.com")
+                assignGlobalPermissions(creatorId, "server.cron", "server.console")
+                val cronOnlyId = createUser("cron-only@example.com")
+                assignGlobalPermissions(cronOnlyId, "server.cron")
+                val creatorToken = tokenFor(creatorId)
+                val cronOnlyToken = tokenFor(cronOnlyId)
+                val serverId = createServer(createNode())
+
+                val created = client.post("/api/servers/$serverId/jobs") {
+                    header("Authorization", "Bearer $creatorToken")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"type":"RCON_COMMAND","cron_expression":"0 3 * * *","payload":"say hi"}""")
+                }.body<JsonObject>()
+                val jobId = created["id"]!!.jsonPrimitive.content
+
+                val denied = client.patch("/api/servers/$serverId/jobs/$jobId") {
+                    header("Authorization", "Bearer $cronOnlyToken")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"payload":"say hacked","cron_expression":"*/5 * * * *"}""")
+                }
+                denied.status shouldBe HttpStatusCode.Forbidden
+
+                val jobs = client.get("/api/servers/$serverId/jobs") {
+                    header("Authorization", "Bearer $creatorToken")
+                }.body<JsonArray>()
+                val stored = jobs.single().jsonObject
+                stored["payload"]!!.jsonPrimitive.content shouldBe "say hi"
+                stored["cron_expression"]!!.jsonPrimitive.content shouldBe "0 3 * * *"
+
+                val allowed = client.patch("/api/servers/$serverId/jobs/$jobId") {
+                    header("Authorization", "Bearer $creatorToken")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"payload":"say updated"}""")
+                }
+                allowed.status shouldBe HttpStatusCode.OK
+                allowed.body<JsonObject>()["payload"]!!.jsonPrimitive.content shouldBe "say updated"
+            }
+        }
+
+        test("update START job requires server.start") {
+            testApplication {
+                testApp { _ -> configureJobsTest() }
+                val client = jsonClient()
+                val creatorId = createUser("creator@example.com")
+                assignGlobalPermissions(creatorId, "server.cron", "server.start")
+                val cronOnlyId = createUser("cron-only@example.com")
+                assignGlobalPermissions(cronOnlyId, "server.cron")
+                val creatorToken = tokenFor(creatorId)
+                val cronOnlyToken = tokenFor(cronOnlyId)
+                val serverId = createServer(createNode())
+
+                val created = client.post("/api/servers/$serverId/jobs") {
+                    header("Authorization", "Bearer $creatorToken")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"type":"START","cron_expression":"0 3 * * *"}""")
+                }.body<JsonObject>()
+                val jobId = created["id"]!!.jsonPrimitive.content
+
+                client.patch("/api/servers/$serverId/jobs/$jobId") {
+                    header("Authorization", "Bearer $cronOnlyToken")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"enabled":false}""")
+                }.status shouldBe HttpStatusCode.Forbidden
+            }
+        }
+
         test("delete removes the job") {
             testApplication {
                 testApp { _ -> configureJobsTest() }

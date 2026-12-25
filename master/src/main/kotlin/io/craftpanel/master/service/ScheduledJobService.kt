@@ -59,6 +59,8 @@ class ScheduledJobService(private val serverRepository: ServerRepository, privat
         return row.toResponse()
     }
 
+    fun getType(serverId: Uuid, jobId: Uuid): ScheduledJobType = ScheduledJobType.fromDb(requireJob(serverId, jobId).type)
+
     fun update(serverId: Uuid, jobId: Uuid, req: UpdateScheduledJobRequest): ScheduledJobResponse {
         val existing = requireJob(serverId, jobId)
         val cron = req.cronExpression?.trim()
