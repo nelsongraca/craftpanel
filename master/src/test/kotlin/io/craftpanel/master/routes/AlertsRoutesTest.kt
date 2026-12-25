@@ -53,7 +53,7 @@ class AlertsRoutesTest :
                     repos.serverRepository,
                     NotificationChannelRepositoryImpl(),
                     AlertThresholdChannelRepositoryImpl(),
-                    AlertAccessResolver(accessResolver)
+                    accessResolver
                 )
             )
         }

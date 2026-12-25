@@ -1,7 +1,10 @@
 package io.craftpanel.master.service
 
-import io.craftpanel.master.auth.AlertAccessResolver
+import io.craftpanel.master.auth.AccessResolver
+import io.craftpanel.master.auth.AlertAccess
+import io.craftpanel.master.auth.Permission
 import io.craftpanel.master.auth.ScopeType
+import io.craftpanel.master.auth.alertAccess
 import io.craftpanel.master.notifications.ChannelTarget
 import io.craftpanel.master.notifications.NotificationChannelScopeMatcher
 import io.craftpanel.master.notifications.NotificationChannelType
@@ -75,7 +78,7 @@ class AlertService(
     private val serverRepository: ServerRepository,
     private val channelRepository: NotificationChannelRepository,
     private val thresholdChannelRepository: AlertThresholdChannelRepository,
-    private val alertAccessResolver: AlertAccessResolver
+    private val accessResolver: AccessResolver
 ) {
 
     fun listThresholds(userId: Uuid, scopeType: String?, scopeId: Uuid?): List<AlertThresholdResponse> {
@@ -192,18 +195,21 @@ class AlertService(
     }
 
     fun listScopes(userId: Uuid): AlertScopeTargetsResponse {
-        val access = access(userId)
-        val nodes = if (access.nodeAlerts) {
+        val targets = accessResolver.visibleTargets(userId, Permission.SERVER_ALERTS, Permission.NODE_ALERTS)
+        if (!targets.allServers && targets.serverIds.isEmpty() && !targets.allNodes) {
+            throw ForbiddenException("Insufficient alert permissions")
+        }
+        val nodes = if (targets.allNodes) {
             nodeRepository.listAll()
                 .map { AlertScopeNode(it.id.toString(), it.displayName.ifBlank { it.hostname }) }
                 .sortedBy { it.displayName.lowercase() }
         } else {
             emptyList()
         }
-        val servers = if (access.globalServerAlerts) {
+        val servers = if (targets.allServers) {
             serverRepository.listAll()
-        } else if (access.serverIds.isNotEmpty()) {
-            serverRepository.listIds(access.serverIds.toList())
+        } else if (targets.serverIds.isNotEmpty()) {
+            serverRepository.listIds(targets.serverIds.toList())
         } else {
             emptyList()
         }
@@ -248,8 +254,8 @@ class AlertService(
         }
     }
 
-    private fun access(userId: Uuid): AlertAccessResolver.AlertAccess {
-        val access = alertAccessResolver.resolve(userId)
+    private fun access(userId: Uuid): AlertAccess {
+        val access = accessResolver.alertAccess(userId)
         if (!access.any()) throw ForbiddenException("Insufficient alert permissions")
         return access
     }

@@ -727,7 +727,7 @@ fun Route.authRoutes(
                             .sorted()
                     }
 
-                val alertAccess = AlertAccessResolver(accessResolver).resolve(userId)
+                val alertAccess = accessResolver.alertAccess(userId)
 
                 call.respond(
                     MeResponse(

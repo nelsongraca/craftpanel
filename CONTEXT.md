@@ -56,9 +56,13 @@ calling a process-global object.
   `registerAppRoutes()` installs the Koin `AccessResolver`, and `testApp`
   installs a test-DB-backed one. `WsAuthorization` and `DashboardService` take it
   by constructor.
-- `AlertAccessResolver` and `NotificationChannelAccessResolver` are temporary
-  injected classes over the seam in this commit; they are collapsed into
-  `AccessResolver` policies in the follow-up.
+- `AlertAccess` (`server.alerts`/`node.alerts`) and `ChannelAccess`
+  (`server.notifications`/`node.notifications`) live in `AccessPolicy.kt`;
+  `AccessResolver.alertAccess` / `channelAccess` derive them from `visibleTargets`,
+  which uses `scopesGranting` plus one `listByVisibility` expansion (no server
+  query for global grants). Both alert and channel scope-listing endpoints read
+  `visibleTargets`, and `serverPermissions`/`networkPermissions` fetch only
+  matching scopes instead of scanning every row.
 - Pure matching lives in `Permission.isGrantedBy(granted)`; tests use
   `FakeAccessResolver` to inject grants without H2 seeding.
 

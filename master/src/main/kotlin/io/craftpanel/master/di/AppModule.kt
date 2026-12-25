@@ -171,8 +171,6 @@ val appModule = module {
     single { AlertAudienceResolver(get(), get()) }
     single { WebPushSender(get(), get(), get(), get(), get(named("notificationJson"))) }
     single { AlertContextFactory(get(), get(), get()) }
-    single { AlertAccessResolver(get()) }
-    single { NotificationChannelAccessResolver(get()) }
     single { ChannelProviders() }
     single { NotificationChannelSender(get(), get(named("notificationJson")), get(named("notificationHttpClient")), providers = get()) }
     single { ThresholdChannelRouter(get(), get(), get()) }
@@ -193,8 +191,7 @@ val appModule = module {
             nodeRepository = get(),
             cipher = get(),
             router = get(),
-            channelAccessResolver = get(),
-            alertAccessResolver = get(),
+            accessResolver = get(),
             providers = get()
         )
     }
@@ -260,7 +257,7 @@ val appModule = module {
             serverRepository = get(),
             channelRepository = get(),
             thresholdChannelRepository = get(),
-            alertAccessResolver = get()
+            accessResolver = get()
         )
     }
     single { ModService(modRepository = get(), serverRepository = get()) }

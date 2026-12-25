@@ -1,8 +1,6 @@
 package io.craftpanel.master.notifications
 
 import io.craftpanel.master.TestDatabase
-import io.craftpanel.master.auth.AlertAccessResolver
-import io.craftpanel.master.auth.NotificationChannelAccessResolver
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.crypto.SecretCipher
 import io.craftpanel.master.database.schema.GroupPermissions
@@ -60,8 +58,7 @@ class NotificationChannelServiceTest :
             nodeRepository = nodeRepository,
             cipher = cipher,
             router = ThresholdChannelRouter(thresholdChannelRepository, channelRepository, sender),
-            channelAccessResolver = NotificationChannelAccessResolver(accessResolver),
-            alertAccessResolver = AlertAccessResolver(accessResolver)
+            accessResolver = accessResolver
         )
 
         beforeTest {

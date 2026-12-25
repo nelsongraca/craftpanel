@@ -34,8 +34,15 @@ class GrantIndexAccessResolver(
 
     override fun serverPermissions(userId: Uuid, required: Permission): Map<Uuid, Set<String>> {
         val index = cachedIndex(userId) ?: return emptyMap()
+        val scopes = index.scopesGranting(required)
+        if (scopes.isEmpty) return emptyMap()
+        val servers = if (scopes.global) {
+            serverRepository.listAll()
+        } else {
+            serverRepository.listByVisibility(scopes.networkIds.toList(), scopes.serverIds.toList())
+        }
         return buildMap {
-            for (server in serverRepository.listAll()) {
+            for (server in servers) {
                 val granted = index.permissionsFor(server.id, server.networkId)
                 if (granted.any { required.isGrantedBy(it) }) put(server.id, granted)
             }
@@ -44,8 +51,15 @@ class GrantIndexAccessResolver(
 
     override fun networkPermissions(userId: Uuid, required: Permission): Map<Uuid, Set<String>> {
         val index = cachedIndex(userId) ?: return emptyMap()
+        val scopes = index.scopesGranting(required)
+        if (scopes.isEmpty) return emptyMap()
+        val networks = if (scopes.global) {
+            networkRepository.listAll()
+        } else {
+            networkRepository.listByIds(scopes.networkIds.toList())
+        }
         return buildMap {
-            for (network in networkRepository.listAll()) {
+            for (network in networks) {
                 val granted = index.permissionsFor(networkId = network.id)
                 if (granted.any { required.isGrantedBy(it) }) put(network.id, granted)
             }

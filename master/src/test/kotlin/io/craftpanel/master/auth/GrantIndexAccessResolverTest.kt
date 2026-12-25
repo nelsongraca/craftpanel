@@ -3,7 +3,12 @@ package io.craftpanel.master.auth
 import io.craftpanel.master.service.repo.FakeGroupRepository
 import io.craftpanel.master.service.repo.FakeNetworkRepository
 import io.craftpanel.master.service.repo.FakeRepositories
+import io.craftpanel.master.service.repo.FakeServerRepository
 import io.craftpanel.master.service.repo.FakeUserRepository
+import io.craftpanel.master.service.repo.NetworkRepository
+import io.craftpanel.master.service.repo.NetworkRow
+import io.craftpanel.master.service.repo.ServerRepository
+import io.craftpanel.master.service.repo.ServerView
 import io.craftpanel.master.service.repo.fakeServerView
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
@@ -125,6 +130,43 @@ class GrantIndexAccessResolverTest :
             (serverC in f.resolver.serverPermissions(user.id)) shouldBe false
         }
 
+        test("scoped targets avoid all-row scans and global visibleTargets skips server queries") {
+            val users = FakeUserRepository()
+            val groups = FakeGroupRepository()
+            val servers = FakeRepositories()
+            val networkRepository = FakeNetworkRepository()
+            val network = networkRepository.addNetwork("net", null, null)
+            val server = Uuid.random()
+            servers.servers[server] = fakeServerView(id = server, networkId = network.id)
+            val countingServers = CountingServerRepository(FakeServerRepository(servers))
+            val countingNetworks = CountingNetworkRepository(networkRepository)
+            val resolver = GrantIndexAccessResolver(users, groups, countingServers, countingNetworks)
+
+            val user = users.addUser("u", "u@example.com")
+            val group = groups.addGroup("g", permissions = listOf(Permission.SERVER_VIEW.node, Permission.NETWORK_VIEW.node))
+            users.addAssignment(user.id, group.id, ScopeType.NETWORK.name, network.id)
+
+            val targets = resolver.visibleTargets(user.id, Permission.SERVER_VIEW, Permission.NODE_ALERTS)
+            targets.serverIds shouldBe setOf(server)
+            countingServers.listByVisibilityCalls shouldBe 1
+            countingServers.listAllCalls shouldBe 0
+
+            resolver.serverPermissions(user.id).keys shouldBe setOf(server)
+            countingServers.listAllCalls shouldBe 0
+            resolver.networkPermissions(user.id).keys shouldBe setOf(network.id)
+            countingNetworks.listByIdsCalls shouldBe 1
+            countingNetworks.listAllCalls shouldBe 0
+
+            val admin = users.addUser("admin", "admin@example.com")
+            val adminGroup = groups.addGroup("admin", permissions = listOf(Permission.SERVER_VIEW.node))
+            users.addAssignment(admin.id, adminGroup.id, ScopeType.GLOBAL.name, null)
+            val beforeVisibility = countingServers.listByVisibilityCalls
+            resolver.visibleTargets(admin.id, Permission.SERVER_VIEW, Permission.NODE_ALERTS) shouldBe
+                VisibleTargets(allServers = true, serverIds = emptySet(), networkIds = emptySet(), allNodes = false)
+            countingServers.listByVisibilityCalls shouldBe beforeVisibility
+            countingServers.listAllCalls shouldBe 0
+        }
+
         test("cached grants expire after the TTL and invalidate({user})/invalidateAll clear them") {
             val f = fixture()
             val user = f.users.addUser("u", "u@example.com")
@@ -162,5 +204,35 @@ private data class Fixture(
         val id = Uuid.random()
         servers.servers[id] = fakeServerView(id = id, networkId = networkId)
         return id
+    }
+}
+
+private class CountingServerRepository(private val delegate: ServerRepository) : ServerRepository by delegate {
+    var listAllCalls = 0
+    var listByVisibilityCalls = 0
+
+    override fun listAll(): List<ServerView> {
+        listAllCalls++
+        return delegate.listAll()
+    }
+
+    override fun listByVisibility(networkIds: List<Uuid>, serverIds: List<Uuid>): List<ServerView> {
+        listByVisibilityCalls++
+        return delegate.listByVisibility(networkIds, serverIds)
+    }
+}
+
+private class CountingNetworkRepository(private val delegate: NetworkRepository) : NetworkRepository by delegate {
+    var listAllCalls = 0
+    var listByIdsCalls = 0
+
+    override fun listAll(): List<NetworkRow> {
+        listAllCalls++
+        return delegate.listAll()
+    }
+
+    override fun listByIds(ids: List<Uuid>): List<NetworkRow> {
+        listByIdsCalls++
+        return delegate.listByIds(ids)
     }
 }

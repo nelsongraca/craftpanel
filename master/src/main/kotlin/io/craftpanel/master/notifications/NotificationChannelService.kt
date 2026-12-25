@@ -1,8 +1,11 @@
 package io.craftpanel.master.notifications
 
-import io.craftpanel.master.auth.AlertAccessResolver
-import io.craftpanel.master.auth.NotificationChannelAccessResolver
+import io.craftpanel.master.auth.AccessResolver
+import io.craftpanel.master.auth.ChannelAccess
+import io.craftpanel.master.auth.Permission
 import io.craftpanel.master.auth.ScopeType
+import io.craftpanel.master.auth.alertAccess
+import io.craftpanel.master.auth.channelAccess
 import io.craftpanel.master.crypto.SecretCipher
 import io.craftpanel.master.notifications.providers.ChannelInput
 import io.craftpanel.master.notifications.providers.ChannelProviders
@@ -96,36 +99,43 @@ class NotificationChannelService(
     private val nodeRepository: NodeRepository,
     private val cipher: SecretCipher,
     private val router: ThresholdChannelRouter,
-    private val channelAccessResolver: NotificationChannelAccessResolver,
-    private val alertAccessResolver: AlertAccessResolver,
+    private val accessResolver: AccessResolver,
     private val providers: ChannelProviders = ChannelProviders()
 ) {
 
     fun listManageable(userId: Uuid): List<NotificationChannelResponse> {
-        val access = channelAccessResolver.resolve(userId)
+        val access = accessResolver.channelAccess(userId)
         return channelRepository.listAll()
             .filter { access.canManage(it.scopes) }
             .map { it.toResponse(access) }
     }
 
     fun listScopes(userId: Uuid): NotificationChannelScopesResponse {
-        val access = channelAccessResolver.resolve(userId)
-        val networks = if (access.allServers) networkRepository.listAll() else networkRepository.listByIds(access.networkIds.toList())
-        val servers = if (access.allServers) {
-            serverRepository.listAll()
+        val targets = accessResolver.visibleTargets(userId, Permission.SERVER_NOTIFICATIONS, Permission.NODE_NOTIFICATIONS)
+        val networks = if (targets.allServers) {
+            networkRepository.listAll()
+        } else if (targets.networkIds.isNotEmpty()) {
+            networkRepository.listByIds(targets.networkIds.toList())
         } else {
-            serverRepository.listByVisibility(access.networkIds.toList(), access.serverIds.toList())
+            emptyList()
         }
-        val nodes = if (access.nodeNotifications) nodeRepository.listAll() else emptyList()
+        val servers = if (targets.allServers) {
+            serverRepository.listAll()
+        } else if (targets.serverIds.isNotEmpty()) {
+            serverRepository.listIds(targets.serverIds.toList())
+        } else {
+            emptyList()
+        }
+        val nodes = if (targets.allNodes) nodeRepository.listAll() else emptyList()
         return NotificationChannelScopesResponse(
-            allServers = access.allServers,
+            allServers = targets.allServers,
             networks = networks
                 .map { NotificationChannelScopeOption(NotificationChannelScopeType.NETWORK, it.id.toString(), it.name) }
                 .sortedBy { it.name.lowercase() },
             servers = servers
                 .map { NotificationChannelScopeOption(NotificationChannelScopeType.SERVER, it.id.toString(), it.displayName.ifBlank { it.name }) }
                 .sortedBy { it.name.lowercase() },
-            allNodes = access.nodeNotifications,
+            allNodes = targets.allNodes,
             nodes = nodes
                 .map { NotificationChannelScopeOption(NotificationChannelScopeType.NODE, it.id.toString(), it.displayName.ifBlank { it.hostname }) }
                 .sortedBy { it.name.lowercase() }
@@ -135,12 +145,12 @@ class NotificationChannelService(
     fun listAttachable(userId: Uuid, scopeType: ScopeType, scopeId: Uuid): List<NotificationChannelAttachableResponse> {
         val server = if (scopeType == ScopeType.SERVER) {
             val row = serverRepository.findById(scopeId) ?: throw NotFoundException("Server not found")
-            if (!alertAccessResolver.resolve(userId).canManageServer(scopeId)) {
+            if (!accessResolver.alertAccess(userId).canManageServer(scopeId)) {
                 throw ForbiddenException("Insufficient alert permissions for this server")
             }
             row
         } else {
-            if (!alertAccessResolver.resolve(userId).nodeAlerts) {
+            if (!accessResolver.alertAccess(userId).nodeAlerts) {
                 throw ForbiddenException("Insufficient alert permissions for node alerts")
             }
             null
@@ -150,7 +160,7 @@ class NotificationChannelService(
     }
 
     fun create(userId: Uuid, req: CreateNotificationChannelRequest): NotificationChannelResponse {
-        val access = channelAccessResolver.resolve(userId)
+        val access = accessResolver.channelAccess(userId)
         val scopes = validateScopes(access, req.scopes)
         val name = normalizeName(req.name)
         if (channelRepository.listAll().any { it.name.equals(name, ignoreCase = true) }) {
@@ -173,7 +183,7 @@ class NotificationChannelService(
     }
 
     fun update(userId: Uuid, channelId: Uuid, req: UpdateNotificationChannelRequest): NotificationChannelResponse {
-        val access = channelAccessResolver.resolve(userId)
+        val access = accessResolver.channelAccess(userId)
         val existing = channelRepository.findById(channelId) ?: throw NotFoundException("Notification channel not found")
         if (!access.canManage(existing.scopes)) throw ForbiddenException("Insufficient notification permissions for this channel")
 
@@ -206,14 +216,14 @@ class NotificationChannelService(
     }
 
     fun delete(userId: Uuid, channelId: Uuid) {
-        val access = channelAccessResolver.resolve(userId)
+        val access = accessResolver.channelAccess(userId)
         val existing = channelRepository.findById(channelId) ?: throw NotFoundException("Notification channel not found")
         if (!access.canManage(existing.scopes)) throw ForbiddenException("Insufficient notification permissions for this channel")
         channelRepository.delete(channelId)
     }
 
     suspend fun test(userId: Uuid, channelId: Uuid): NotificationChannelTestResponse {
-        val access = channelAccessResolver.resolve(userId)
+        val access = accessResolver.channelAccess(userId)
         val channel = channelRepository.findById(channelId) ?: throw NotFoundException("Notification channel not found")
         if (!access.canManage(channel.scopes)) throw ForbiddenException("Insufficient notification permissions for this channel")
         return when (val outcome = router.test(channel)) {
@@ -222,7 +232,7 @@ class NotificationChannelService(
         }
     }
 
-    private fun validateScopes(access: NotificationChannelAccessResolver.ChannelAccess, raw: List<NotificationChannelScopeRequest>): List<NotificationChannelScope> {
+    private fun validateScopes(access: ChannelAccess, raw: List<NotificationChannelScopeRequest>): List<NotificationChannelScope> {
         if (raw.isEmpty()) throw UnprocessableException("At least one scope is required")
         val scopes = raw.map { request ->
             val id = request.id?.let { runCatching { Uuid.parse(it) }.getOrNull() ?: throw UnprocessableException("Invalid scope id") }
@@ -286,7 +296,7 @@ class NotificationChannelService(
 
     private fun encryptSecret(secret: String): String = EncryptedSettingValue.encrypt(cipher, secret)
 
-    private fun NotificationChannelRow.toResponse(access: NotificationChannelAccessResolver.ChannelAccess): NotificationChannelResponse {
+    private fun NotificationChannelRow.toResponse(access: ChannelAccess): NotificationChannelResponse {
         val networkIds = scopes.mapNotNull { if (it.type == NotificationChannelScopeType.NETWORK) it.id else null }
         val serverIds = scopes.mapNotNull { if (it.type == NotificationChannelScopeType.SERVER) it.id else null }
         val nodeIds = scopes.mapNotNull { if (it.type == NotificationChannelScopeType.NODE) it.id else null }
