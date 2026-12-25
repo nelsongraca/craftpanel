@@ -217,13 +217,22 @@ val appModule = module {
     }
     single { JwtManager(get<AppConfig>().jwt) }
     single { RefreshTokenService(userRepository = get()) }
+    single { SessionGuard(userRepository = get()) }
     single { TrustedDeviceService(userRepository = get()) }
     single { WsTicketService() }
     single { WsAuthorization(get(), get()) }
     single { TotpService(cipher = get()) }
 
     // Domain services
-    single { UserService(userRepository = get(), accessResolver = get()) }
+    single {
+        UserService(
+            userRepository = get(),
+            accessResolver = get(),
+            refreshTokenService = get(),
+            trustedDeviceService = get(),
+            wsTicketService = get()
+        )
+    }
     single { GroupService(groupRepository = get(), accessResolver = get()) }
     single { AssignmentService(userRepository = get(), groupRepository = get(), serverRepository = get(), networkRepository = get(), accessResolver = get()) }
     single {

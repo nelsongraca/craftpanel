@@ -9,7 +9,7 @@ import kotlin.uuid.Uuid
 
 const val JWT_AUTH = "auth-jwt"
 
-data class TokenClaims(val userId: Uuid, val name: String, val email: String, val groups: List<String>)
+data class TokenClaims(val userId: Uuid, val name: String, val email: String, val groups: List<String>, val sessionFamilyId: Uuid? = null)
 
 class JwtManager(private val config: JwtConfig) {
 
@@ -42,6 +42,9 @@ class JwtManager(private val config: JwtConfig) {
             .withClaim("name", claims.name)
             .withClaim("email", claims.email)
             .withClaim("groups", claims.groups)
+            .apply {
+                claims.sessionFamilyId?.let { withClaim("sid", it.toString()) }
+            }
             .withIssuedAt(now)
             .withExpiresAt(now.plusSeconds(config.expirySeconds))
             .sign(algorithm)

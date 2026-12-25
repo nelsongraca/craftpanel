@@ -45,6 +45,9 @@ interface UserRepository {
 
     fun findRefreshTokenByHash(tokenHash: String): RefreshTokenRow?
 
+    /** True when [familyId] has at least one unrevoked, unexpired refresh token row. */
+    fun hasActiveRefreshTokenFamily(familyId: Uuid): Boolean
+
     fun findTrustedDevice(userId: Uuid, tokenHash: String, deviceFingerprint: String, userAgent: String): TrustedDeviceRow?
 
     fun getUserGlobalGroups(userId: Uuid): List<GroupAssignmentRow>

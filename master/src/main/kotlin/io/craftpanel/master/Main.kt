@@ -4,6 +4,7 @@ import io.craftpanel.common.BuildInfo
 import io.craftpanel.common.ContainerNames
 import io.craftpanel.master.auth.JWT_AUTH
 import io.craftpanel.master.auth.JwtManager
+import io.craftpanel.master.auth.SettingsRateLimiter
 import io.craftpanel.master.config.AppConfig
 import io.craftpanel.master.config.backfillDnsSettingsFromEnv
 import io.craftpanel.master.database.DatabaseFactory
@@ -14,7 +15,6 @@ import io.craftpanel.master.grpc.GrpcServer
 import io.craftpanel.master.routes.*
 import io.craftpanel.master.scheduler.ServerScheduler
 import io.craftpanel.master.service.*
-import io.craftpanel.master.service.repo.impl.SettingsRepositoryImpl
 import io.github.smiley4.ktoropenapi.OpenApi
 import io.github.smiley4.ktoropenapi.config.*
 import io.github.smiley4.ktoropenapi.openApi
@@ -30,6 +30,8 @@ import io.ktor.server.plugins.calllogging.*
 import io.ktor.server.plugins.contentnegotiation.*
 import io.ktor.server.plugins.cors.routing.*
 import io.ktor.server.plugins.defaultheaders.*
+import io.ktor.server.plugins.forwardedheaders.XForwardedHeaders
+import io.ktor.server.plugins.origin
 import io.ktor.server.plugins.ratelimit.*
 import io.ktor.server.plugins.statuspages.*
 import io.ktor.server.request.*
@@ -48,7 +50,6 @@ import org.koin.ktor.plugin.Koin
 import org.koin.logger.slf4jLogger
 import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
-import kotlin.time.Duration.Companion.minutes
 
 private object SecurityHeaderNames {
 
@@ -77,9 +78,6 @@ fun Application.module() {
         }
     }
 
-    val startupSettingsRepo = SettingsRepositoryImpl()
-    val startupSettings = SystemService(settingsRepository = startupSettingsRepo, settingsProvider = SettingsProvider(startupSettingsRepo)).getSettings().settings
-
     val appScope: CoroutineScope = this
 
     install(Koin) {
@@ -96,6 +94,7 @@ fun Application.module() {
     }
 
     val jwtManager = get<JwtManager>()
+    val settingsProvider = get<SettingsProvider>()
     val grpcServer = get<GrpcServer>().start()
     monitor.subscribe(ApplicationStopped) { grpcServer.stop() }
 
@@ -159,15 +158,24 @@ fun Application.module() {
         }
     }
 
+    if (appConfig.auth.trustedProxyHops > 0) {
+        install(XForwardedHeaders) {
+            skipLastProxies(appConfig.auth.trustedProxyHops)
+        }
+    }
+
     install(RateLimit) {
         register(RateLimitName("auth-login")) {
-            rateLimiter(limit = startupSettings.rateLimitLoginPerMinute, refillPeriod = 1.minutes)
+            rateLimiter { _, _ -> SettingsRateLimiter(limitProvider = { settingsProvider.current().rateLimitLoginPerMinute }) }
+            requestKey { call -> call.request.origin.remoteHost }
         }
         register(RateLimitName("auth-refresh")) {
-            rateLimiter(limit = startupSettings.rateLimitRefreshPerMinute, refillPeriod = 1.minutes)
+            rateLimiter { _, _ -> SettingsRateLimiter(limitProvider = { settingsProvider.current().rateLimitRefreshPerMinute }) }
+            requestKey { call -> call.request.origin.remoteHost }
         }
         register(RateLimitName("auth-totp-verify")) {
-            rateLimiter(limit = startupSettings.rateLimitTotpVerifyPerMinute, refillPeriod = 1.minutes)
+            rateLimiter { _, _ -> SettingsRateLimiter(limitProvider = { settingsProvider.current().rateLimitTotpVerifyPerMinute }) }
+            requestKey { call -> call.request.origin.remoteHost }
         }
     }
 
@@ -186,6 +194,10 @@ fun Application.module() {
             )
         }
 
+        exception<UnauthorizedException> { call, ex ->
+            logClientError(call, HttpStatusCode.Unauthorized, ex)
+            call.respond(HttpStatusCode.Unauthorized, ErrorResponse(ex.message ?: "Unauthorized"))
+        }
         exception<NotFoundException> { call, ex ->
             logClientError(call, HttpStatusCode.NotFound, ex)
             call.respond(HttpStatusCode.NotFound, ErrorResponse(ex.message ?: "Not found"))

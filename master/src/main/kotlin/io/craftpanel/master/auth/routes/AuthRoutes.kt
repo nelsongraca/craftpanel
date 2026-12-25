@@ -2,7 +2,6 @@ package io.craftpanel.master.auth.routes
 
 import com.auth0.jwt.exceptions.JWTVerificationException
 import io.craftpanel.master.auth.*
-import io.craftpanel.master.config.RateLimitConfig
 import io.craftpanel.master.routes.ErrorResponse
 import io.craftpanel.master.service.repo.RecoveryCodeRepository
 import io.craftpanel.master.service.repo.UserRepository
@@ -172,7 +171,13 @@ private fun ApplicationCall.respondWithSession(
         maxAgeSeconds = refreshTokenService.cookieMaxAgeSeconds
     )
     val accessToken = jwtManager.generate(
-        TokenClaims(userId = userId, name = username, email = email, groups = groupNames)
+        TokenClaims(
+            userId = userId,
+            name = username,
+            email = email,
+            groups = groupNames,
+            sessionFamilyId = refreshResult.familyId
+        )
     )
     return LoginResponse(
         accessToken = accessToken,
@@ -215,7 +220,6 @@ fun Route.authRoutes(
     userRepository: UserRepository,
     totpService: TotpService,
     recoveryCodeRepository: RecoveryCodeRepository,
-    @Suppress("UNUSED_PARAMETER") rateLimitConfig: RateLimitConfig = RateLimitConfig(10, 30, 10),
     secureCookies: Boolean = true,
     cookieDomain: String = ""
 ) {
@@ -505,13 +509,14 @@ fun Route.authRoutes(
                     code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
                 }
             }) {
-                val userId = call.authUserId()
+                val userId = call.authUserIdAllowPasswordChange()
                 val currentRefreshToken = call.request.cookies["refresh_token"]
                 if (currentRefreshToken != null) {
                     refreshTokenService.revokeAllExceptCurrent(userId, currentRefreshToken)
                 } else {
                     refreshTokenService.revokeAll(userId)
                 }
+                wsTicketService.revokeForUser(userId)
                 call.respond(HttpStatusCode.NoContent)
             }
 
@@ -525,7 +530,7 @@ fun Route.authRoutes(
                     code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
                 }
             }) {
-                val userId = call.authUserId()
+                val userId = call.authUserIdAllowPasswordChange()
                 val req = call.receive<ChangePasswordRequest>()
 
                 val userInfo = lookupUserById(userRepository, userId)
@@ -549,6 +554,8 @@ fun Route.authRoutes(
                 userRepository.setMustChangePassword(userId, false)
 
                 refreshTokenService.revokeAll(userId)
+                trustedDeviceService.revokeAll(userId)
+                wsTicketService.revokeForUser(userId)
 
                 val refreshResult = refreshTokenService.issue(userId)
                 call.appendRefreshCookie(
@@ -711,6 +718,13 @@ fun Route.authRoutes(
                 userRepository.disableTotp(userId)
                 recoveryCodeRepository.deleteAll(userId)
                 trustedDeviceService.revokeAll(userId)
+                val currentRefreshToken = call.request.cookies["refresh_token"]
+                if (currentRefreshToken != null) {
+                    refreshTokenService.revokeAllExceptCurrent(userId, currentRefreshToken)
+                } else {
+                    refreshTokenService.revokeAll(userId)
+                }
+                wsTicketService.revokeForUser(userId)
                 call.respond(HttpStatusCode.NoContent)
             }
 
@@ -722,7 +736,7 @@ fun Route.authRoutes(
                     code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
                 }
             }) {
-                val userId = call.authUserId()
+                val userId = call.authUserIdAllowPasswordChange()
 
                 val userInfo = lookupUserById(userRepository, userId)
                     ?: run {

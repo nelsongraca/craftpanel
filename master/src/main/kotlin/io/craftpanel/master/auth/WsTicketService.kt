@@ -31,5 +31,10 @@ class WsTicketService {
         return record.userId
     }
 
+    /** Cancels all outstanding tickets for [userId] (password change/reset, deactivation, logout). */
+    fun revokeForUser(userId: Uuid) {
+        tickets.entries.removeIf { it.value.userId == userId }
+    }
+
     private fun generateRaw(): String = CryptoUtils.generateToken(48)
 }

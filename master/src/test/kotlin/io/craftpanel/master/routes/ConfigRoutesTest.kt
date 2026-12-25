@@ -4,6 +4,7 @@ import io.craftpanel.master.TestDatabase
 import io.craftpanel.master.TestRepositories
 import io.craftpanel.master.auth.JWT_AUTH
 import io.craftpanel.master.auth.JwtManager
+import io.craftpanel.master.auth.SessionGuard
 import io.craftpanel.master.auth.TokenClaims
 import io.craftpanel.master.auth.installAccessResolver
 import io.craftpanel.master.config.JwtConfig
@@ -23,8 +24,10 @@ import io.craftpanel.master.service.ProxyPatchWriter
 import io.craftpanel.master.service.ProxySettingsResponse
 import io.craftpanel.master.service.ProxySettingsService
 import io.craftpanel.master.service.PutProxyBackendsRequest
+import io.craftpanel.master.service.UnauthorizedException
 import io.craftpanel.master.service.UnprocessableException
 import io.craftpanel.master.service.UpdateProxySettingsRequest
+import io.craftpanel.master.service.repo.impl.UserRepositoryImpl
 import io.craftpanel.master.testAccessResolver
 import io.craftpanel.master.testServerSpecSync
 import io.kotest.core.spec.style.FunSpec
@@ -80,8 +83,9 @@ class ConfigRoutesTest :
         }
 
         fun Application.configureTest() {
-            installAccessResolver(testAccessResolver())
+            installAccessResolver(testAccessResolver(), SessionGuard(UserRepositoryImpl()))
             install(StatusPages) {
+                exception<UnauthorizedException> { call, ex -> call.respond(HttpStatusCode.Unauthorized, ex.message ?: "Unauthorized") }
                 exception<NotFoundException> { call, ex -> call.respond(HttpStatusCode.NotFound, ex.message ?: "Not found") }
                 exception<ForbiddenException> { call, ex -> call.respond(HttpStatusCode.Forbidden, ex.message ?: "Forbidden") }
                 exception<ConflictException> { call, ex -> call.respond(HttpStatusCode.Conflict, ex.message ?: "Conflict") }

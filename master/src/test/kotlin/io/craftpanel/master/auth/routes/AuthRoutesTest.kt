@@ -5,6 +5,8 @@ import io.craftpanel.master.auth.*
 import io.craftpanel.master.config.JwtConfig
 import io.craftpanel.master.crypto.SecretCipher
 import io.craftpanel.master.database.schema.*
+import io.craftpanel.master.service.ForbiddenException
+import io.craftpanel.master.service.UnauthorizedException
 import io.craftpanel.master.service.repo.impl.RecoveryCodeRepositoryImpl
 import io.craftpanel.master.service.repo.impl.UserRepositoryImpl
 import io.craftpanel.master.testAccessResolver
@@ -22,6 +24,7 @@ import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.auth.jwt.*
 import io.ktor.server.plugins.ratelimit.*
+import io.ktor.server.plugins.statuspages.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.testing.*
@@ -59,8 +62,12 @@ class AuthRoutesTest :
         }
 
         fun Application.configureTest() {
-            installAccessResolver(testAccessResolver())
+            installAccessResolver(testAccessResolver(), SessionGuard(userRepository))
             install(ServerContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+            install(StatusPages) {
+                exception<UnauthorizedException> { call, ex -> call.respond(HttpStatusCode.Unauthorized, mapOf("message" to (ex.message ?: "Unauthorized"))) }
+                exception<ForbiddenException> { call, ex -> call.respond(HttpStatusCode.Forbidden, mapOf("message" to (ex.message ?: "Forbidden"))) }
+            }
             install(RateLimit) {
                 register(RateLimitName("auth-login")) { rateLimiter(limit = 1000, refillPeriod = Duration.INFINITE) }
                 register(RateLimitName("auth-refresh")) { rateLimiter(limit = 1000, refillPeriod = Duration.INFINITE) }
@@ -609,6 +616,27 @@ class AuthRoutesTest :
             }
         }
 
+        test("change-password revokes trusted devices") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                val trustedDeviceService = TrustedDeviceService(userRepository)
+
+                val (accessToken, _) = login()
+                val deviceToken = trustedDeviceService.issue(userId, "device-fp", "TestAgent/1.0")
+                trustedDeviceService.isValid(userId, deviceToken, "device-fp", "TestAgent/1.0") shouldBe true
+
+                client.post("/api/auth/change-password") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(ChangePasswordRequest("hunter2", "newpwd123"))
+                }.status shouldBe HttpStatusCode.NoContent
+
+                trustedDeviceService.isValid(userId, deviceToken, "device-fp", "TestAgent/1.0") shouldBe false
+            }
+        }
+
         test("change-password clears must_change_password flag") {
             testApplication {
                 application { configureTest() }
@@ -644,6 +672,86 @@ class AuthRoutesTest :
                     .body<MeResponse>()
 
                 me.mustChangePassword shouldBe true
+            }
+        }
+
+        test("must-change user is blocked from normal routes until changing password") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser(mustChangePassword = true)
+
+                val (accessToken, _) = login()
+
+                val me = client.get("/api/auth/me") { bearerAuth(accessToken) }
+                me.status shouldBe HttpStatusCode.OK
+                me.body<MeResponse>().mustChangePassword shouldBe true
+
+                client.post("/api/auth/ws-ticket") { bearerAuth(accessToken) }
+                    .status shouldBe HttpStatusCode.Forbidden
+                client.get("/api/auth/totp/status") { bearerAuth(accessToken) }
+                    .status shouldBe HttpStatusCode.Forbidden
+
+                val change = client.post("/api/auth/change-password") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(ChangePasswordRequest("", "newpass123"))
+                }
+                change.status shouldBe HttpStatusCode.NoContent
+                val newRefreshToken = change.refreshTokenCookie()
+                newRefreshToken shouldNotBe null
+
+                // Old access token's refresh-token family was revoked.
+                client.get("/api/auth/me") { bearerAuth(accessToken) }
+                    .status shouldBe HttpStatusCode.Unauthorized
+
+                val refreshed = client.post("/api/auth/refresh") { cookie("refresh_token", newRefreshToken!!) }
+                refreshed.status shouldBe HttpStatusCode.OK
+                val refreshedToken = refreshed.body<LoginResponse>().accessToken
+                refreshedToken shouldNotBe null
+
+                val meAfter = client.get("/api/auth/me") { bearerAuth(refreshedToken!!) }
+                meAfter.status shouldBe HttpStatusCode.OK
+                meAfter.body<MeResponse>().mustChangePassword shouldBe false
+            }
+        }
+
+        test("logout invalidates the access token") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (accessToken, refreshToken) = login()
+
+                client.post("/api/auth/logout") {
+                    bearerAuth(accessToken)
+                    cookie("refresh_token", refreshToken)
+                }.status shouldBe HttpStatusCode.NoContent
+
+                client.get("/api/auth/me") { bearerAuth(accessToken) }
+                    .status shouldBe HttpStatusCode.Unauthorized
+            }
+        }
+
+        test("logout-all invalidates other sessions' access tokens but keeps the current one") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (accessToken1, refreshToken1) = login()
+                val (accessToken2, _) = login()
+
+                client.post("/api/auth/logout-all") {
+                    bearerAuth(accessToken1)
+                    cookie("refresh_token", refreshToken1)
+                }.status shouldBe HttpStatusCode.NoContent
+
+                client.get("/api/auth/me") { bearerAuth(accessToken2) }
+                    .status shouldBe HttpStatusCode.Unauthorized
+                client.get("/api/auth/me") { bearerAuth(accessToken1) }
+                    .status shouldBe HttpStatusCode.OK
             }
         }
 
@@ -1076,11 +1184,12 @@ class AuthRoutesTest :
                 val client = jsonClient()
                 createUser()
 
-                val (accessToken, _) = login()
+                val (accessToken, refreshToken) = login()
                 val setup = client.setupTotp(accessToken)
 
                 val disable = client.post("/api/auth/totp/disable") {
                     bearerAuth(accessToken)
+                    cookie("refresh_token", refreshToken)
                     contentType(ContentType.Application.Json)
                     setBody(TotpDisableRequest(totpCode(setup.secret)))
                 }
@@ -1098,6 +1207,41 @@ class AuthRoutesTest :
                 }
                 loginResponse.status shouldBe HttpStatusCode.OK
                 loginResponse.body<LoginResponse>().accessToken shouldNotBe null
+            }
+        }
+
+        test("disable revokes other sessions' access tokens but keeps the current one") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (accessToken1, refreshToken1) = login()
+                val setup = client.setupTotp(accessToken1)
+
+                val challenge = client.post("/api/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    setBody(LoginRequest("alice@example.com", "hunter2"))
+                }.body<LoginResponse>()
+                val verified = client.post("/api/auth/totp-verify") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpVerifyRequest(challenge.tempToken!!, totpCode(setup.secret)))
+                }
+                verified.status shouldBe HttpStatusCode.OK
+                val accessToken2 = verified.body<LoginResponse>().accessToken!!
+
+                val disable = client.post("/api/auth/totp/disable") {
+                    bearerAuth(accessToken1)
+                    cookie("refresh_token", refreshToken1)
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpDisableRequest(totpCode(setup.secret)))
+                }
+                disable.status shouldBe HttpStatusCode.NoContent
+
+                client.get("/api/auth/me") { bearerAuth(accessToken2) }
+                    .status shouldBe HttpStatusCode.Unauthorized
+                client.get("/api/auth/me") { bearerAuth(accessToken1) }
+                    .status shouldBe HttpStatusCode.OK
             }
         }
 

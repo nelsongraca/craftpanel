@@ -2,6 +2,9 @@ package io.craftpanel.master.routes
 
 import io.craftpanel.master.*
 import io.craftpanel.master.auth.*
+import io.craftpanel.master.auth.RefreshTokenService
+import io.craftpanel.master.auth.TrustedDeviceService
+import io.craftpanel.master.auth.WsTicketService
 import io.craftpanel.master.config.JwtConfig
 import io.craftpanel.master.database.schema.*
 import io.craftpanel.master.service.UserService
@@ -12,6 +15,8 @@ import io.kotest.matchers.shouldNotBe
 import io.ktor.client.call.*
 import io.ktor.client.request.*
 import io.ktor.http.*
+import io.ktor.server.auth.*
+import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.testing.*
 import kotlinx.serialization.json.*
@@ -37,7 +42,18 @@ class UsersRoutesTest :
         }
 
         fun Route.configureUsersTest() {
-            usersRoutes(UserService(UserRepositoryImpl(), testAccessResolver()))
+            val userRepository = UserRepositoryImpl()
+            val userService = UserService(
+                userRepository = userRepository,
+                accessResolver = testAccessResolver(),
+                refreshTokenService = RefreshTokenService(userRepository),
+                trustedDeviceService = TrustedDeviceService(userRepository),
+                wsTicketService = WsTicketService()
+            )
+            usersRoutes(userService)
+            authenticate(JWT_AUTH) {
+                get("/api/probe") { call.respond(call.authUserId().toString()) }
+            }
         }
 
         fun createUser(username: String = "admin", email: String = "admin@example.com", password: String = "hunter2", isActive: Boolean = true, mustChangePassword: Boolean = false): Uuid =
@@ -434,6 +450,122 @@ class UsersRoutesTest :
                         .first()[Users.mustChangePassword]
                 }
                 mustChange shouldBe true
+            }
+        }
+
+        test("resetUserPassword with force_password_change false revokes sessions and trusted devices") {
+            testApplication {
+                testApp { _ -> configureUsersTest() }
+                val adminId = createUser()
+                assignGlobalGroup(adminId, "Super Admin")
+                val targetId = createUser(username = "target", email = "target@example.com", password = "oldpass")
+                val repo = UserRepositoryImpl()
+                val refreshTokenService = RefreshTokenService(repo)
+                val trustedDeviceService = TrustedDeviceService(repo)
+                val issued = refreshTokenService.issue(targetId)
+                val targetAccessToken = jwtManager.generate(
+                    TokenClaims(
+                        userId = targetId,
+                        name = "target",
+                        email = "target@example.com",
+                        groups = emptyList(),
+                        sessionFamilyId = issued.familyId
+                    )
+                )
+                val deviceToken = trustedDeviceService.issue(targetId, "fp", "TestAgent/1.0")
+                val client = jsonClient()
+
+                client.get("/api/probe") { bearerAuth(targetAccessToken) }
+                    .status shouldBe HttpStatusCode.OK
+
+                client.put("/api/users/$targetId/password") {
+                    bearerAuth(tokenFor(adminId))
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"password":"newpass123","force_password_change":false}""")
+                }.status shouldBe HttpStatusCode.NoContent
+
+                client.get("/api/probe") { bearerAuth(targetAccessToken) }
+                    .status shouldBe HttpStatusCode.Unauthorized
+
+                val refreshRows = transaction {
+                    RefreshTokens.selectAll()
+                        .where { RefreshTokens.userId eq targetId }
+                        .toList()
+                }
+                refreshRows.isNotEmpty() shouldBe true
+                refreshRows.all { it[RefreshTokens.revoked] } shouldBe true
+
+                val trustedRows = transaction {
+                    TrustedDevices.selectAll()
+                        .where { TrustedDevices.userId eq targetId }
+                        .toList()
+                }
+                trustedRows.isNotEmpty() shouldBe true
+                trustedRows.all { it[TrustedDevices.revoked] } shouldBe true
+                trustedDeviceService.isValid(targetId, deviceToken, "fp", "TestAgent/1.0") shouldBe false
+            }
+        }
+
+        test("deactivating a user revokes sessions and reactivation does not revive old access tokens") {
+            testApplication {
+                testApp { _ -> configureUsersTest() }
+                val adminId = createUser()
+                assignGlobalGroup(adminId, "Super Admin")
+                val targetId = createUser(username = "target", email = "target@example.com", password = "oldpass")
+                val repo = UserRepositoryImpl()
+                val refreshTokenService = RefreshTokenService(repo)
+                val trustedDeviceService = TrustedDeviceService(repo)
+                val issued = refreshTokenService.issue(targetId)
+                val targetAccessToken = jwtManager.generate(
+                    TokenClaims(
+                        userId = targetId,
+                        name = "target",
+                        email = "target@example.com",
+                        groups = emptyList(),
+                        sessionFamilyId = issued.familyId
+                    )
+                )
+                val deviceToken = trustedDeviceService.issue(targetId, "fp", "TestAgent/1.0")
+                val client = jsonClient()
+
+                client.get("/api/probe") { bearerAuth(targetAccessToken) }
+                    .status shouldBe HttpStatusCode.OK
+
+                client.patch("/api/users/$targetId") {
+                    bearerAuth(tokenFor(adminId))
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"is_active":false}""")
+                }.status shouldBe HttpStatusCode.OK
+
+                client.get("/api/probe") { bearerAuth(targetAccessToken) }
+                    .status shouldBe HttpStatusCode.Unauthorized
+
+                val refreshRows = transaction {
+                    RefreshTokens.selectAll()
+                        .where { RefreshTokens.userId eq targetId }
+                        .toList()
+                }
+                refreshRows.isNotEmpty() shouldBe true
+                refreshRows.all { it[RefreshTokens.revoked] } shouldBe true
+
+                val trustedRows = transaction {
+                    TrustedDevices.selectAll()
+                        .where { TrustedDevices.userId eq targetId }
+                        .toList()
+                }
+                trustedRows.isNotEmpty() shouldBe true
+                trustedRows.all { it[TrustedDevices.revoked] } shouldBe true
+                trustedDeviceService.isValid(targetId, deviceToken, "fp", "TestAgent/1.0") shouldBe false
+
+                client.patch("/api/users/$targetId") {
+                    bearerAuth(tokenFor(adminId))
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"is_active":true}""")
+                }.status shouldBe HttpStatusCode.OK
+
+                // Reactivation must not resurrect the old session family.
+                client.get("/api/probe") { bearerAuth(targetAccessToken) }
+                    .status shouldBe HttpStatusCode.Unauthorized
             }
         }
 

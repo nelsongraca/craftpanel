@@ -29,7 +29,7 @@ data class CorsOrigin(val host: String, val scheme: String)
 
 data class CorsConfig(val origins: List<CorsOrigin>)
 
-data class AuthConfig(val secureCookies: Boolean, val cookieDomain: String = "")
+data class AuthConfig(val secureCookies: Boolean, val cookieDomain: String = "", val trustedProxyHops: Int = 0)
 
 data class RateLimitConfig(val loginPerMinute: Int, val refreshPerMinute: Int, val totpVerifyPerMinute: Int = 10)
 
@@ -157,7 +157,11 @@ class AppConfig(config: ApplicationConfig) {
             ?.getString()
             ?.toBooleanStrictOrNull() ?: true,
         cookieDomain = config.propertyOrNull("auth.cookieDomain")
-            ?.getString() ?: ""
+            ?.getString() ?: "",
+        trustedProxyHops = config.propertyOrNull("auth.trustedProxyHops")
+            ?.getString()
+            ?.toIntOrNull()
+            ?.coerceAtLeast(0) ?: 0
     )
     val rateLimit = RateLimitConfig(
         loginPerMinute = config.propertyOrNull("rateLimit.loginPerMinute")

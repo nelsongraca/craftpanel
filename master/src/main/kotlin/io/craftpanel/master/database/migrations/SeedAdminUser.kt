@@ -55,6 +55,9 @@ fun resetSeedAdminPassword(email: String, newPassword: String): Boolean {
         it[mustChangePassword] = true
     }
     RefreshTokens.deleteWhere { RefreshTokens.userId eq userId }
+    TrustedDevices.update({ TrustedDevices.userId eq userId }) {
+        it[TrustedDevices.revoked] = true
+    }
 
     logger.info("Admin password reset via adminSeed.resetPassword — user must change it on next login")
     return true

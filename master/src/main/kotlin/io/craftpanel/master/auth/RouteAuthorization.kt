@@ -4,24 +4,68 @@ import io.craftpanel.master.service.*
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.auth.jwt.*
+import io.ktor.server.request.*
 import io.ktor.util.AttributeKey
 import kotlin.uuid.Uuid
 
 private val AccessResolverKey = AttributeKey<AccessResolver>("craftpanel.accessResolver")
+private val SessionGuardKey = AttributeKey<SessionGuard>("craftpanel.sessionGuard")
+private val ValidatedSessionKey = AttributeKey<SessionUser>("craftpanel.validatedSession")
 
-/** Installs the process's [AccessResolver] for the route-authorization extension functions. */
-fun Application.installAccessResolver(resolver: AccessResolver) {
+/** Installs the process's [AccessResolver] and [SessionGuard] for the route-authorization helpers. */
+fun Application.installAccessResolver(resolver: AccessResolver, sessionGuard: SessionGuard) {
     attributes.put(AccessResolverKey, resolver)
+    attributes.put(SessionGuardKey, sessionGuard)
 }
 
 /** The installed [AccessResolver] for this application call. */
 fun ApplicationCall.accessResolver(): AccessResolver = application.attributes.getOrNull(AccessResolverKey) ?: error("AccessResolver not installed")
 
+/** The installed [SessionGuard] for this application. */
+private fun ApplicationCall.sessionGuard(): SessionGuard = application.attributes.getOrNull(SessionGuardKey) ?: error("SessionGuard not installed")
+
 /** Result of a successful server-scoped authorization check. */
 data class AuthorizedServer(val serverId: Uuid, val networkId: Uuid?, val userId: Uuid)
 
-/** The authenticated user id parsed from the JWT principal. The one JWT-user helper in master. */
-fun ApplicationCall.authUserId(): Uuid = Uuid.parse(principal<JWTPrincipal>()!!.payload.subject)
+private val PASSWORD_CHANGE_ALLOWED_PATHS = setOf(
+    "/api/auth/change-password",
+    "/api/auth/me",
+    "/api/auth/logout",
+    "/api/auth/logout-all"
+)
+
+private fun ApplicationCall.validatedSession(): SessionUser {
+    attributes.getOrNull(ValidatedSessionKey)?.let { return it }
+    val payload = principal<JWTPrincipal>()?.payload ?: throw UnauthorizedException("Invalid session")
+    val userId = payload.subject?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+        ?: throw UnauthorizedException("Invalid session")
+    val sidClaim = payload.getClaim("sid").takeIf { !it.isMissing && !it.isNull }?.asString()
+    val sessionFamilyId = sidClaim?.let {
+        runCatching { Uuid.parse(it) }.getOrNull() ?: throw UnauthorizedException("Invalid session")
+    }
+    val session = sessionGuard().requireSession(userId, sessionFamilyId)
+    attributes.put(ValidatedSessionKey, session)
+    return session
+}
+
+/**
+ * The authenticated user id parsed from the JWT principal, validated against the current user and
+ * session state. Enforces the forced-password-change block for every route except the pending
+ * password-change endpoints. The one JWT-user helper for normal routes in master.
+ */
+fun ApplicationCall.authUserId(): Uuid {
+    val session = validatedSession()
+    if (session.mustChangePassword && request.path() !in PASSWORD_CHANGE_ALLOWED_PATHS) {
+        throw ForbiddenException("Password change required")
+    }
+    return session.userId
+}
+
+/**
+ * Same validation as [authUserId], but skips the forced-password-change block. Only for routes a
+ * user with `must_change_password` must still be able to reach (change-password, me, logout-all).
+ */
+fun ApplicationCall.authUserIdAllowPasswordChange(): Uuid = validatedSession().userId
 
 /**
  * Server-scoped authorization seam: parse `{id}`, resolve its network scope, and

@@ -97,6 +97,18 @@ class UserRepositoryImpl : UserRepository {
             }
     }
 
+    override fun hasActiveRefreshTokenFamily(familyId: Uuid): Boolean = transaction {
+        val now = Clock.System.now().toLocalDateTime(TimeZone.UTC)
+        RefreshTokens.selectAll()
+            .where {
+                (RefreshTokens.familyId eq familyId) and
+                    (RefreshTokens.revoked eq false) and
+                    (RefreshTokens.expiresAt greater now)
+            }
+            .limit(1)
+            .any()
+    }
+
     override fun findTrustedDevice(userId: Uuid, tokenHash: String, deviceFingerprint: String, userAgent: String): TrustedDeviceRow? = transaction {
         val now = Clock.System.now().toLocalDateTime(TimeZone.UTC)
         TrustedDevices.selectAll()

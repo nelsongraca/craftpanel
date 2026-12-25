@@ -1,5 +1,7 @@
 package io.craftpanel.master.service.repo
 
+import io.craftpanel.master.util.parseUtcInstant
+import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 class FakeUserRepository : UserRepository {
@@ -24,7 +26,7 @@ class FakeUserRepository : UserRepository {
 
     data class MutableAssignment(val id: Uuid, val userId: Uuid, val groupId: Uuid, val scopeType: String, val scopeId: Uuid?)
 
-    data class MutableToken(val id: Uuid, val userId: Uuid, val tokenHash: String, val expiresAt: String, var revoked: Boolean = false)
+    data class MutableToken(val id: Uuid, val userId: Uuid, val tokenHash: String, val expiresAt: String, var revoked: Boolean = false, val familyId: Uuid? = null)
 
     data class MutableTrustedDevice(val id: Uuid, val userId: Uuid, val tokenHash: String, val deviceFingerprint: String, val userAgent: String, val expiresAt: String, var revoked: Boolean = false)
 
@@ -73,6 +75,19 @@ class FakeUserRepository : UserRepository {
 
     override fun findRefreshTokenByHash(tokenHash: String): RefreshTokenRow? = tokens[tokenHash]?.let {
         RefreshTokenRow(it.id, it.userId, it.tokenHash, it.expiresAt, it.revoked)
+    }
+
+    override fun hasActiveRefreshTokenFamily(familyId: Uuid): Boolean {
+        val now = Clock.System.now()
+        return tokens.values.any {
+            it.familyId == familyId && !it.revoked && parseUtcInstant(it.expiresAt)?.let { expires -> expires > now } == true
+        }
+    }
+
+    fun addRefreshToken(userId: Uuid, tokenHash: String, expiresAt: String, revoked: Boolean = false, familyId: Uuid? = null): MutableToken {
+        val token = MutableToken(Uuid.random(), userId, tokenHash, expiresAt, revoked, familyId)
+        tokens[tokenHash] = token
+        return token
     }
 
     override fun findTrustedDevice(userId: Uuid, tokenHash: String, deviceFingerprint: String, userAgent: String): TrustedDeviceRow? = trustedDevices[tokenHash]?.takeIf {

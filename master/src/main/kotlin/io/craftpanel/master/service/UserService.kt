@@ -2,8 +2,10 @@ package io.craftpanel.master.service
 
 import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.Argon2Hasher
+import io.craftpanel.master.auth.RefreshTokenService
+import io.craftpanel.master.auth.TrustedDeviceService
+import io.craftpanel.master.auth.WsTicketService
 import io.craftpanel.master.database.entity.User
-import io.craftpanel.master.database.schema.RefreshTokens
 import io.craftpanel.master.database.schema.UserGroupAssignments
 import io.craftpanel.master.database.schema.Users
 import io.craftpanel.master.service.repo.UserRepository
@@ -40,7 +42,13 @@ data class UserResponse(
 @Serializable
 data class UsersListResponse(val users: List<UserResponse>)
 
-class UserService(private val userRepository: UserRepository, private val accessResolver: AccessResolver) {
+class UserService(
+    private val userRepository: UserRepository,
+    private val accessResolver: AccessResolver,
+    private val refreshTokenService: RefreshTokenService,
+    private val trustedDeviceService: TrustedDeviceService,
+    private val wsTicketService: WsTicketService
+) {
 
     fun listUsers(): UsersListResponse = UsersListResponse(
         userRepository.listAll()
@@ -92,6 +100,11 @@ class UserService(private val userRepository: UserRepository, private val access
                     if (req.isActive != null) it.isActive = req.isActive
                 }
         }
+        if (req.isActive == false) {
+            refreshTokenService.revokeAll(targetId)
+            trustedDeviceService.revokeAll(targetId)
+            wsTicketService.revokeForUser(targetId)
+        }
         accessResolver.invalidate(targetId)
         return userRepository.findById(targetId)!!
             .toResponse(userRepository)
@@ -104,6 +117,7 @@ class UserService(private val userRepository: UserRepository, private val access
             User.findById(targetId)
                 ?.delete()
         }
+        wsTicketService.revokeForUser(targetId)
         accessResolver.invalidate(targetId)
     }
 
@@ -112,11 +126,9 @@ class UserService(private val userRepository: UserRepository, private val access
         val hash = Argon2Hasher.hash(req.password)
         userRepository.updatePassword(targetId, hash)
         userRepository.setMustChangePassword(targetId, req.forcePasswordChange ?: true)
-        if (req.forcePasswordChange ?: true) {
-            transaction {
-                RefreshTokens.deleteWhere { RefreshTokens.userId eq targetId }
-            }
-        }
+        refreshTokenService.revokeAll(targetId)
+        trustedDeviceService.revokeAll(targetId)
+        wsTicketService.revokeForUser(targetId)
     }
 }
 

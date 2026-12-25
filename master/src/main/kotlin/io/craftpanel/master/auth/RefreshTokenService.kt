@@ -24,7 +24,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
-data class RefreshTokenResult(val rawToken: String, val expiresAt: LocalDateTime)
+data class RefreshTokenResult(val rawToken: String, val expiresAt: LocalDateTime, val familyId: Uuid)
 
 class RefreshTokenService(private val userRepository: UserRepository, private val now: () -> Instant = Clock.System::now) {
 
@@ -39,6 +39,7 @@ class RefreshTokenService(private val userRepository: UserRepository, private va
     fun issue(userId: Uuid): RefreshTokenResult {
         val rawToken = generateRaw()
         val hash = sha256Hex(rawToken)
+        val familyId = Uuid.random()
         val expiresAt = now()
             .plus(tokenLifetime)
 
@@ -46,14 +47,14 @@ class RefreshTokenService(private val userRepository: UserRepository, private va
             RefreshTokens.insert {
                 it[RefreshTokens.userId] = EntityID(userId, Users)
                 it[RefreshTokens.tokenHash] = hash
-                it[RefreshTokens.familyId] = Uuid.random()
+                it[RefreshTokens.familyId] = familyId
                 it[RefreshTokens.expiresAt] = expiresAt.toLocalDateTime(TimeZone.UTC)
                 it[RefreshTokens.revoked] = false
                 it[RefreshTokens.revokedAt] = null
             }
         }
 
-        return RefreshTokenResult(rawToken, expiresAt.toLocalDateTime(TimeZone.UTC))
+        return RefreshTokenResult(rawToken, expiresAt.toLocalDateTime(TimeZone.UTC), familyId)
     }
 
     fun rotate(rawToken: String): Pair<Uuid, RefreshTokenResult>? {
@@ -110,7 +111,7 @@ class RefreshTokenService(private val userRepository: UserRepository, private va
                 it[RefreshTokens.revokedAt] = null
             }
 
-            userId to RefreshTokenResult(rawNewToken, newExpiresAt.toLocalDateTime(TimeZone.UTC))
+            userId to RefreshTokenResult(rawNewToken, newExpiresAt.toLocalDateTime(TimeZone.UTC), newFamilyId)
         }
     }
 

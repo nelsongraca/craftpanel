@@ -3,6 +3,7 @@ package io.craftpanel.master
 import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.GrantIndexAccessResolver
 import io.craftpanel.master.auth.JwtManager
+import io.craftpanel.master.auth.SessionGuard
 import io.craftpanel.master.auth.installAccessResolver
 import io.craftpanel.master.config.JwtConfig
 import io.craftpanel.master.service.*
@@ -33,9 +34,10 @@ fun testAccessResolver(): AccessResolver = GrantIndexAccessResolver(
 
 fun ApplicationTestBuilder.testApp(extraPlugins: Application.() -> Unit = {}, routes: Route.(jwtManager: JwtManager) -> Unit) {
     application {
-        installAccessResolver(testAccessResolver())
+        installAccessResolver(testAccessResolver(), SessionGuard(UserRepositoryImpl()))
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
         install(StatusPages) {
+            exception<UnauthorizedException> { call, ex -> call.respond(HttpStatusCode.Unauthorized, mapOf("error" to (ex.message ?: "Unauthorized"))) }
             exception<NotFoundException> { call, ex -> call.respond(HttpStatusCode.NotFound, mapOf("error" to (ex.message ?: "Not found"))) }
             exception<ForbiddenException> { call, ex -> call.respond(HttpStatusCode.Forbidden, mapOf("error" to (ex.message ?: "Forbidden"))) }
             exception<ConflictException> { call, ex -> call.respond(HttpStatusCode.Conflict, mapOf("error" to (ex.message ?: "Conflict"))) }
