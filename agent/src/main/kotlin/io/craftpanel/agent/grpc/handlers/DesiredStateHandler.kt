@@ -9,8 +9,8 @@ import io.craftpanel.proto.ServerDesiredState
  * All lifecycle actions (start/stop/restart, spec edits) arrive as `ServerDesiredState` envelopes;
  * the legacy one-shot payloads were removed in the desired-state cut-over.
  *
- * [handleServerRemoved] is intentionally separate — permanent deletion is not an idempotent
- * convergence (no desired-state; the server is gone).
+ * [removeServer] is serialized with convergence and tears down under the per-server lock —
+ * permanent deletion is not an idempotent convergence (no desired-state; the server is gone).
  */
 class DesiredStateHandler(private val loop: ConvergenceLoop) {
 
@@ -21,9 +21,13 @@ class DesiredStateHandler(private val loop: ConvergenceLoop) {
         loop.applyDesired(env)
     }
 
-    fun handleServerRemoved(serverId: String) {
-        // After ContainerHandler.handleRemove has deleted the data directory using the registry.
-        ServerDataDirs.remove(serverId)
-        loop.onServerRemoved(serverId)
+    suspend fun removeServer(serverId: String, teardown: suspend () -> Unit) {
+        try {
+            loop.removeServer(serverId, teardown)
+        } finally {
+            // Keep the override until teardown (data-dir deletion resolves paths through it), then
+            // clear it even if teardown throws. Blank ids are rsync-receiver cleanup, not servers.
+            if (serverId.isNotEmpty()) ServerDataDirs.remove(serverId)
+        }
     }
 }

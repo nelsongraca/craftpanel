@@ -56,16 +56,20 @@ class CommandDispatcher private constructor(private val entries: Map<PayloadCase
                 fun entry(mode: Mode, handle: suspend (msg: MasterMessage, out: AgentOutbound) -> Unit) = Entry(mode, handle)
 
                 // Container lifecycle → desired-state convergence. remove is a permanent
-                // (non-convergent) delete.
+                // (non-convergent) delete serialized through the loop's removal operation.
                 put(
                     PayloadCase.REMOVE_CONTAINER,
                     entry(Mode.SYNC) { msg, out ->
-                        container.handleRemove(msg.removeContainer, out)
-                        desired.handleServerRemoved(msg.removeContainer.serverId)
+                        desired.removeServer(msg.removeContainer.serverId) {
+                            container.handleRemove(msg.removeContainer, out)
+                        }
                     }
                 )
                 put(PayloadCase.SHUTDOWN, entry(Mode.SYNC) { msg, out -> container.handleShutdown(msg.shutdown, out) })
-                put(PayloadCase.SERVER_DESIRED_STATE, entry(Mode.CONCURRENT) { msg, _ -> desired.handleDesiredState(msg.serverDesiredState) })
+                // Inline so an envelope received before a following REMOVE_CONTAINER is captured
+                // (and its convergence launched) before removal begins; handleDesiredState only
+                // registers intent and launches a job, so this never blocks the stream on convergence.
+                put(PayloadCase.SERVER_DESIRED_STATE, entry(Mode.SYNC) { msg, _ -> desired.handleDesiredState(msg.serverDesiredState) })
 
                 put(PayloadCase.AGENT_RUNTIME_SETTINGS, entry(Mode.SYNC) { msg, _ -> runtimeSettings.handle(msg.agentRuntimeSettings) })
 

@@ -39,6 +39,9 @@ class CommandDispatcherTest :
         )
 
         test("routes desired-state envelope to DesiredStateHandler and remove/shutdown to ContainerHandler") {
+            val teardown = slot<suspend () -> Unit>()
+            coEvery { desired.removeServer(any(), capture(teardown)) } coAnswers { teardown.captured.invoke() }
+
             runTest {
                 dispatcher.dispatch(
                     masterMessage {
@@ -47,13 +50,17 @@ class CommandDispatcherTest :
                     out,
                     this
                 )
-                dispatcher.dispatch(masterMessage { removeContainer = removeContainerCommand {} }, out, this)
+                dispatcher.dispatch(
+                    masterMessage { removeContainer = removeContainerCommand { serverId = "srv-1" } },
+                    out,
+                    this
+                )
                 dispatcher.dispatch(masterMessage { shutdown = shutdownCommand {} }, out, this)
                 advanceUntilIdle()
 
                 coVerify { desired.handleDesiredState(any()) }
-                coVerify { container.handleRemove(any(), out) }
-                coVerify { desired.handleServerRemoved(any()) }
+                coVerify { desired.removeServer("srv-1", any()) }
+                coVerify { container.handleRemove(match { it.serverId == "srv-1" }, out) }
                 coVerify { container.handleShutdown(any(), out) }
             }
         }
@@ -161,14 +168,20 @@ class CommandDispatcherTest :
             var syncRan = false
             every { console.handleConsoleDetach(any()) } answers { syncRan = true }
 
+            var desiredRan = false
+            every { desired.handleDesiredState(any()) } answers { desiredRan = true }
+
             var concurrentRan = false
-            coEvery { desired.handleDesiredState(any()) } answers { concurrentRan = true }
+            coEvery { routerSupervisor.recreateNow() } coAnswers { concurrentRan = true }
 
             runTest {
                 dispatcher.dispatch(masterMessage { consoleDetach = consoleDetach {} }, out, this)
                 syncRan shouldBe true
 
                 dispatcher.dispatch(masterMessage { serverDesiredState = serverDesiredState {} }, out, this)
+                desiredRan shouldBe true
+
+                dispatcher.dispatch(masterMessage { recreateRouter = recreateRouterCommand {} }, out, this)
                 concurrentRan shouldBe false
                 advanceUntilIdle()
                 concurrentRan shouldBe true
@@ -204,12 +217,12 @@ class CommandDispatcherTest :
         }
 
         test("handler exception in CONCURRENT entry does not escape dispatch") {
-            coEvery { desired.handleDesiredState(any()) } throws RuntimeException("boom")
+            coEvery { routerSupervisor.recreateNow() } throws RuntimeException("boom")
             runTest {
-                dispatcher.dispatch(masterMessage { serverDesiredState = serverDesiredState {} }, out, this)
+                dispatcher.dispatch(masterMessage { recreateRouter = recreateRouterCommand {} }, out, this)
                 advanceUntilIdle()
 
-                dispatcher.dispatch(masterMessage { serverDesiredState = serverDesiredState { serverId = "srv-2" } }, out, this)
+                dispatcher.dispatch(masterMessage { recreateRouter = recreateRouterCommand {} }, out, this)
                 advanceUntilIdle()
             }
         }

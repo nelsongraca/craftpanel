@@ -875,6 +875,30 @@ the desired-state hot path, replacing `containerExists`, `isRunning`, and nullab
   existing `withStatus` wrapper reports `UNHEALTHY` instead of creating a container.
 - `FakeContainerManager` mirrors the three outcomes and can inject daemon failures.
 
+### Desired-state removal (agent)
+
+`ConvergenceLoop.removeServer(serverId, teardown)` is the one permanent-deletion path, serialized
+with convergence through the per-server mutex:
+
+- Cancels the in-flight converge job, takes the per-server lock, and runs `teardown` under that
+  lock; state removal and generation advance run in `finally` while still holding the lock. A
+  converge stuck in a non-interruptible Docker call bounds removal by releasing the lock instead
+  of racing it.
+- `DesiredStateStore` per-server generation fence: `applyDesired` captures `generation(serverId)`
+  at entry and drops after acquiring the lock if it changed, so an envelope received before
+  removal cannot resurrect state. `converge` writes its decision state through `updateIfPresent`,
+  never recreating a removed entry. `upsert`/`updateIfPresent` are key-atomic
+  (`ConcurrentHashMap.compute`).
+- `DesiredStateHandler.removeServer` wraps the loop call and clears `ServerDataDirs` in `finally`
+  (the override stays available during teardown for data-dir deletion). Blank `serverId` (rsync
+  receiver cleanup) runs teardown without touching the desired-state store or generation.
+- `CommandDispatcher` routes `REMOVE_CONTAINER` through `desired.removeServer` (teardown =
+  `container.handleRemove`) and dispatches `SERVER_DESIRED_STATE` with `Mode.SYNC`, so an envelope
+  received before a removal is captured before removal starts; `handleDesiredState` only registers
+  intent and launches a job, so the stream never blocks on convergence.
+- The earlier `DesiredStateStore`/`ConvergenceLoop` concurrency notes now match the implementation
+  as stated.
+
 ### WatcherGate (agent)
 
 The one module that decides "is this container death a crash worth reporting?"

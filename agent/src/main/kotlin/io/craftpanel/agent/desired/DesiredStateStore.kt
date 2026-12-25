@@ -55,20 +55,27 @@ data class DesiredState(
 }
 
 /**
- * Thread-safe in-memory store of per-server desired state. Reads/writes are atomic per key; callers
- * that must not observe a half-applied envelope serialize through [ConvergenceLoop]'s per-server
- * lock, which is held around every read-modify-write cycle.
+ * Thread-safe in-memory store of per-server desired state. Reads/writes are atomic per key
+ * (`upsert` and `updateIfPresent` use `ConcurrentHashMap.compute`); callers that must serialize
+ * multi-step read-modify-write cycles still go through [ConvergenceLoop]'s per-server lock.
+ *
+ * Per-server generations form the stale-envelope fence: they are advanced only by removal under
+ * the loop's per-server lock, and `applyDesired` captures the generation at entry so a queued
+ * envelope from before a removal drops instead of resurrecting the removed server.
  */
 class DesiredStateStore {
 
     private val states = ConcurrentHashMap<String, DesiredState>()
+    private val generations = ConcurrentHashMap<String, Long>()
 
     /** Applies [mutate] atomically per server; returns the resulting state. */
-    fun upsert(serverId: String, mutate: (DesiredState) -> DesiredState): DesiredState {
-        val updated = mutate(states.getOrDefault(serverId, DesiredState.unset(serverId)))
-        states[serverId] = updated
-        return updated
-    }
+    fun upsert(serverId: String, mutate: (DesiredState) -> DesiredState): DesiredState = states.compute(serverId) { _, current -> mutate(current ?: DesiredState.unset(serverId)) }!!
+
+    /**
+     * Applies [mutate] atomically only when [serverId] is still present. Returns the updated state,
+     * or null when the key was removed (never recreates a removed server).
+     */
+    fun updateIfPresent(serverId: String, mutate: (DesiredState) -> DesiredState): DesiredState? = states.computeIfPresent(serverId) { _, current -> mutate(current) }
 
     fun get(serverId: String): DesiredState = states[serverId] ?: DesiredState.unset(serverId)
 
@@ -76,6 +83,12 @@ class DesiredStateStore {
     fun contains(serverId: String): Boolean = states.containsKey(serverId)
 
     fun all(): List<DesiredState> = states.values.toList()
+
+    /** Current generation for [serverId]; starts at 0 and is advanced only under the loop's removal lock. */
+    fun generation(serverId: String): Long = generations[serverId] ?: 0L
+
+    /** Monotonically advances the generation for [serverId] and returns the new value. */
+    fun advanceGeneration(serverId: String): Long = generations.merge(serverId, 1L) { old, inc -> old + inc }!!
 
     /** Removes the server from the store (permanent server deletion). */
     fun remove(serverId: String) {

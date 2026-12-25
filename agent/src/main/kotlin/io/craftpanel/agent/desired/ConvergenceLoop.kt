@@ -54,6 +54,11 @@ class ConvergenceLoop(
 
     /** Applies a `ServerDesiredState` envelope: store the intent, then converge. */
     fun applyDesired(env: ServerDesiredState): Job {
+        // Capture the generation at entry, synchronously during dispatch. A removal that starts
+        // before this job gets the per-server lock advances the generation, so this job drops
+        // instead of resurrecting the removed server. An envelope arriving after removal returns
+        // captures the new generation and is allowed (server re-assigned back to this node).
+        val generation = store.generation(env.serverId)
         // Log the intent + the identity-carrying spec fields so "did the agent receive the new
         // config?" is answerable from logs. Deliberately NOT the whole env map (may hold secrets).
         if (env.hasSpec()) {
@@ -91,6 +96,10 @@ class ConvergenceLoop(
         // in-flight plain RUNNING converge, leaving `force_restart` lost and the server not
         // restarted (ServerDataDirOverrideTest flake).
         return launchConverge(env.serverId) {
+            if (store.generation(env.serverId) != generation) {
+                log.info("Dropping stale desired state for {} (generation {} -> {})", env.serverId, generation, store.generation(env.serverId))
+                return@launchConverge
+            }
             store.upsert(env.serverId) { state ->
                 // A user-initiated (re)start — a fresh start from a non-RUNNING intent, or an explicit
                 // restart — clears the crash-restart history so an operator can recover a crash-looped
@@ -136,11 +145,29 @@ class ConvergenceLoop(
     }
 
     /**
-     * Removes the server from the desired-state store (permanent deletion). Called by the
-     * ContainerHandler.remove path so the store does not retain intent for deleted servers.
+     * Permanently removes a server: cancels in-flight work, serializes against the per-server lock,
+     * runs [teardown] under that lock, then removes the stored state and advances the server
+     * generation in `finally` (still under the lock).
+     *
+     * Any [applyDesired] received while teardown is in progress captured the old generation and
+     * drops once it acquires the lock; a call after this returns captures the new generation and is
+     * allowed (needed when a server is later migrated back to this node). A blank [serverId] (rsync
+     * receiver cleanup) bypasses desired-state serialization entirely.
      */
-    fun onServerRemoved(serverId: String) {
-        store.remove(serverId)
+    suspend fun removeServer(serverId: String, teardown: suspend () -> Unit) {
+        if (serverId.isEmpty()) {
+            teardown()
+            return
+        }
+        inFlight[serverId]?.cancel()
+        lockFor(serverId).withLock {
+            try {
+                teardown()
+            } finally {
+                store.remove(serverId)
+                store.advanceGeneration(serverId)
+            }
+        }
     }
 
     /** Distinct images of every server this agent manages, for the periodic pre-pull. */
@@ -217,12 +244,13 @@ class ConvergenceLoop(
 
     // ── Convergence ─────────────────────────────────────────────────────────
 
+    private fun lockFor(serverId: String): Mutex = locks.computeIfAbsent(serverId) { Mutex() }
+
     private fun trigger(serverId: String): Job = launchConverge(serverId) { converge(serverId) }
 
     private fun launchConverge(serverId: String, block: suspend () -> Unit): Job {
         val job = scope.launch {
-            val lock = locks.computeIfAbsent(serverId) { Mutex() }
-            lock.withLock {
+            lockFor(serverId).withLock {
                 runCatching { block() }
                     .onFailure { log.error("Convergence failed for server $serverId", it) }
             }
@@ -274,7 +302,10 @@ class ConvergenceLoop(
             actual.lastRunMillis?.let { "${it / 1000}s" } ?: "-", state.noRestart,
             state.restartCount, budget.maxAttempts, result.decision::class.simpleName
         )
-        store.upsert(serverId) { result.next }
+        if (store.updateIfPresent(serverId) { result.next } == null) {
+            log.info("Dropping stale converge for {} — server no longer in desired-state store", serverId)
+            return
+        }
         // Graceful stop must use the stop command carried in the stored spec (text stdin or a
         // signal sentinel like "^C"/"SIGTERM"). Dropping it degrades every envelope-driven stop
         // to a bare Docker SIGTERM.

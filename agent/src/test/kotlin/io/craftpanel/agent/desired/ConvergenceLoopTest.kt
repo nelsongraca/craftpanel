@@ -12,6 +12,7 @@ import io.craftpanel.agent.docker.NetworkManager
 import io.craftpanel.agent.docker.WatcherGate
 import io.craftpanel.agent.grpc.AgentOutbound
 import io.craftpanel.agent.grpc.handlers.DesiredStateHandler
+import io.craftpanel.agent.grpc.handlers.ServerDataDirs
 import io.craftpanel.agent.runtime.OutboundSink
 import io.craftpanel.proto.*
 import io.kotest.core.spec.style.FunSpec
@@ -21,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -873,6 +875,147 @@ class ConvergenceLoopTest :
 
             cm.calls.any { it.startsWith("stop:") } shouldBe true
             cm.containers["craftpanel-srv-1"]?.state shouldBe FakeContainerManager.State.RUNNING
+        }
+
+        // ── removal serialization ─────────────────────────────────────────────
+
+        test("removeServer waits for in-flight convergence before running teardown") {
+            val cm = FakeContainerManager()
+            val store = DesiredStateStore()
+            val (_, out) = newOutbound()
+            val loop = newLoop(cm, out, store = store)
+            val inspectEntered = CountDownLatch(1)
+            val releaseInspect = CountDownLatch(1)
+            val teardownRan = CountDownLatch(1)
+            cm.beforeInspect = {
+                inspectEntered.countDown()
+                releaseInspect.await()
+            }
+
+            val converge = loop.applyDesired(desiredRunning(spec = startCmd()))
+            inspectEntered.await(5, TimeUnit.SECONDS) shouldBe true
+
+            runBlocking {
+                val remove = launch(Dispatchers.Default) {
+                    loop.removeServer("srv-1") {
+                        teardownRan.countDown()
+                        cm.removeContainer("craftpanel-srv-1", force = true)
+                    }
+                }
+                delay(100)
+                teardownRan.count shouldBe 1
+                releaseInspect.countDown()
+                remove.join()
+                converge.join()
+            }
+
+            cm.beforeInspect = null
+            teardownRan.count shouldBe 0
+            cm.containers["craftpanel-srv-1"] shouldBe null
+            store.contains("srv-1") shouldBe false
+        }
+
+        test("a desired-state envelope received during removal is dropped and re-assignment still works") {
+            val cm = FakeContainerManager()
+            val store = DesiredStateStore()
+            val (_, out) = newOutbound()
+            val loop = newLoop(cm, out, store = store)
+            val teardownEntered = CountDownLatch(1)
+            val releaseTeardown = CountDownLatch(1)
+
+            runBlocking {
+                val remove = launch(Dispatchers.Default) {
+                    loop.removeServer("srv-1") {
+                        teardownEntered.countDown()
+                        releaseTeardown.await()
+                    }
+                }
+                teardownEntered.await(5, TimeUnit.SECONDS) shouldBe true
+
+                val stale = loop.applyDesired(desiredRunning(spec = startCmd()))
+                delay(100)
+                releaseTeardown.countDown()
+                remove.join()
+                stale.join()
+
+                store.contains("srv-1") shouldBe false
+                cm.calls.any { it.startsWith("create:") } shouldBe false
+
+                loop.applyDesired(desiredRunning(spec = startCmd())).join()
+            }
+
+            cm.containers["craftpanel-srv-1"]?.state shouldBe FakeContainerManager.State.RUNNING
+        }
+
+        test("an in-flight converge cannot recreate a container after removal") {
+            val cm = FakeContainerManager()
+            val store = DesiredStateStore()
+            val (_, out) = newOutbound()
+            val loop = newLoop(cm, out, store = store)
+            val inspectEntered = CountDownLatch(1)
+            val releaseInspect = CountDownLatch(1)
+            cm.beforeInspect = {
+                inspectEntered.countDown()
+                releaseInspect.await()
+            }
+
+            val converge = loop.applyDesired(desiredRunning(spec = startCmd()))
+            inspectEntered.await(5, TimeUnit.SECONDS) shouldBe true
+
+            runBlocking {
+                val remove = launch(Dispatchers.Default) {
+                    loop.removeServer("srv-1") {
+                        cm.removeContainer("craftpanel-srv-1", force = true)
+                    }
+                }
+                delay(100)
+                releaseInspect.countDown()
+                remove.join()
+                converge.join()
+            }
+
+            cm.beforeInspect = null
+            cm.calls.any { it.startsWith("start:") || it.startsWith("create:") } shouldBe false
+            store.contains("srv-1") shouldBe false
+        }
+
+        test("removeServer with blank serverId runs teardown without touching desired state") {
+            val cm = FakeContainerManager()
+            val store = DesiredStateStore()
+            val (_, out) = newOutbound()
+            val loop = newLoop(cm, out, store = store)
+            store.upsert("sentinel") { it.copy(desired = ServerDesiredState.Desired.RUNNING) }
+            var teardownRan = false
+
+            runBlocking {
+                loop.removeServer("") { teardownRan = true }
+            }
+
+            teardownRan shouldBe true
+            store.contains("sentinel") shouldBe true
+            store.generation("") shouldBe 0L
+        }
+
+        test("DesiredStateHandler keeps the data-dir override during teardown and clears it after") {
+            val cm = FakeContainerManager()
+            val (_, out) = newOutbound()
+            val loop = newLoop(cm, out)
+            val handler = DesiredStateHandler(loop)
+            ServerDataDirs.put("srv-1", "survival")
+            var nameDuringTeardown: String? = null
+
+            try {
+                runBlocking {
+                    handler.removeServer("srv-1") {
+                        nameDuringTeardown = ServerDataDirs.nameFor("srv-1")
+                    }
+                }
+
+                nameDuringTeardown shouldBe "survival"
+                ServerDataDirs.nameFor("srv-1") shouldBe null
+            } finally {
+                ServerDataDirs.remove("srv-1")
+            }
         }
 
         // ── CPU limit lookup (metrics normalization) ─────────────────────────
