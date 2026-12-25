@@ -104,6 +104,9 @@ class ExportService(
         return serverRepository.findById(created.id) ?: throw NotFoundException("Server not found")
     }
 
+    fun serverIdsInNetwork(networkId: Uuid): List<Uuid> = serverRepository.listByNetworkId(networkId)
+        .map { it.id }
+
     fun exportNetwork(networkId: Uuid): NetworkExportData {
         val row = networkRepository.findById(networkId) ?: throw NotFoundException("Network not found")
         val servers = serverRepository.listByNetworkId(networkId)

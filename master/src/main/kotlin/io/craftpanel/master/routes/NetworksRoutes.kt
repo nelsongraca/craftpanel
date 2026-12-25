@@ -107,6 +107,9 @@ fun Route.networksRoutes(networkService: NetworkService, exportService: ExportSe
                 }
             }) {
                 val id = call.requireNetworkPermission(Permission.NETWORK_VIEW)
+                exportService.serverIdsInNetwork(id).forEach { serverId ->
+                    call.requireServerPermission(serverId, Permission.SERVER_EXPORT)
+                }
                 val export = exportService.exportNetwork(id)
                 call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"${export.name}.craftpanel.json\"")
                 call.respond(export)
@@ -126,6 +129,9 @@ fun Route.networksRoutes(networkService: NetworkService, exportService: ExportSe
             }) {
                 call.requirePermission(Permission.NETWORK_CREATE)
                 val req = call.receive<ImportNetworkRequest>()
+                req.data.servers?.forEach { serverData ->
+                    call.requireServerImportPermissions(serverData)
+                }
                 val response = exportService.importNetwork(req.data, req.nodeAssignments)
                 call.respond(HttpStatusCode.Created, response)
             }

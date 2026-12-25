@@ -1,5 +1,8 @@
 package io.craftpanel.master.routes
 
+import io.craftpanel.master.auth.Permission
+import io.craftpanel.master.auth.requirePermission
+import io.craftpanel.master.routes.dto.ServerExportData
 import io.github.smiley4.ktoropenapi.config.ResponseConfig
 import io.ktor.http.ContentType
 import io.ktor.server.application.*
@@ -59,4 +62,17 @@ fun binaryFileArraySchema(): Schema<Any> = Schema<Any>().apply {
     type = "array"
     types = setOf("array")
     items = binaryFileSchema()
+}
+
+/**
+ * Permissions required to import a single exported server configuration. Import always creates
+ * and configures a server, and additionally needs the feature permission for any embedded expiry,
+ * mods or backup schedule so an import cannot bypass the normal permission gates.
+ */
+fun ApplicationCall.requireServerImportPermissions(data: ServerExportData) {
+    requirePermission(Permission.SERVER_CREATE)
+    requirePermission(Permission.SERVER_CONFIGURE)
+    if (data.expiresAt != null) requirePermission(Permission.SERVER_EXPIRES)
+    if (!data.mods.isNullOrEmpty()) requirePermission(Permission.SERVER_MODS)
+    if (data.backupSchedule != null) requirePermission(Permission.SERVER_BACKUP)
 }

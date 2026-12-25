@@ -16,6 +16,7 @@ import io.ktor.http.*
 import io.ktor.server.routing.*
 import io.ktor.server.testing.*
 import kotlinx.serialization.json.*
+import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
@@ -121,12 +122,74 @@ class NetworksRoutesTest :
 
         fun tokenFor(userId: Uuid, username: String = "admin"): String = jwtManager.generate(TokenClaims(userId = userId, name = username, email = "$username@example.com", groups = emptyList()))
 
+        fun assignServerGroup(userId: Uuid, groupName: String, serverId: Uuid) = transaction {
+            val groupId = Groups.selectAll()
+                .where { Groups.name eq groupName }
+                .first()[Groups.id]
+            UserGroupAssignments.insert {
+                it[UserGroupAssignments.userId] = userId
+                it[UserGroupAssignments.groupId] = groupId
+                it[UserGroupAssignments.scopeType] = "SERVER"
+                it[UserGroupAssignments.scopeId] = serverId
+            }
+        }
+
         fun createNetwork(name: String = "test-network", description: String? = null): Uuid = transaction {
             ServerNetworks.insert {
                 it[ServerNetworks.name] = name
                 it[ServerNetworks.description] = description
             }[ServerNetworks.id].let { Uuid.parse(it.toString()) }
         }
+
+        fun createNode(): Uuid = transaction {
+            Nodes.insert {
+                it[Nodes.hostname] = "node-${Uuid.random()}"
+                it[Nodes.displayName] = "node"
+                it[Nodes.publicIp] = "1.2.3.4"
+                it[Nodes.privateIp] = "10.0.0.1"
+                it[Nodes.tokenHash] = "a".repeat(64)
+                it[Nodes.status] = "ACTIVE"
+                it[Nodes.totalRamMb] = 8192
+                it[Nodes.totalCpuMillicores] = 0
+                it[Nodes.portRangeStart] = 25565
+                it[Nodes.portRangeEnd] = 25600
+            }[Nodes.id].let { Uuid.parse(it.toString()) }
+        }
+
+        fun createServer(nodeId: Uuid, networkId: Uuid, name: String): Uuid = transaction {
+            Servers.insert {
+                it[Servers.nodeId] = nodeId
+                it[Servers.networkId] = networkId
+                it[Servers.name] = name
+                it[Servers.displayName] = name
+                it[Servers.serverType] = "VANILLA"
+                it[Servers.mcVersion] = "1.21.4"
+                it[Servers.hostPort] = 25565
+                it[Servers.memoryMb] = 512
+                it[Servers.cpuLimitMillicores] = 0
+                it[Servers.status] = "STOPPED"
+            }[Servers.id].let { Uuid.parse(it.toString()) }
+        }
+
+        fun exportServerDataJson(name: String = "imported", expiresAt: String? = null, mods: Boolean = false, backupSchedule: String? = null): String {
+            val extras = buildList {
+                if (expiresAt != null) add("\"expires_at\":\"$expiresAt\"")
+                if (mods) add("\"mods\":[{\"modrinth_project_id\":\"proj\",\"display_name\":\"Mod\",\"pin_strategy\":\"LATEST\"}]")
+                if (backupSchedule != null) add("\"backup_schedule\":\"$backupSchedule\"")
+            }.joinToString(",")
+            val extraPart = if (extras.isEmpty()) "" else ",$extras"
+            return """{"exported_at":"2026-01-01T00:00:00Z","name":"$name","display_name":"$name","server_type":"VANILLA",""" +
+                """"mc_version":"1.21.4","itzg_image_tag":"latest","memory_mb":512,"cpu_limit_millicores":0,""" +
+                """"config_mode":"MANAGED","stop_command":"stop"$extraPart}"""
+        }
+
+        fun importNetworkBody(nodeId: Uuid, serverName: String = "imported", expiresAt: String? = null, mods: Boolean = false, backupSchedule: String? = null): String =
+            """{"data":{"exported_at":"2026-01-01T00:00:00Z","name":"imported-net","servers":[${exportServerDataJson(
+                serverName,
+                expiresAt,
+                mods,
+                backupSchedule
+            )}]},"node_assignments":{"$serverName":"$nodeId"}}"""
 
         // ── GET /networks ────────────────────────────────────────────────────────
 
@@ -527,6 +590,247 @@ class NetworksRoutesTest :
                 forbidden.status shouldBe HttpStatusCode.Forbidden
                 val ok = client.delete("/api/networks/$netA") { bearerAuth(tokenFor(userId)) }
                 ok.status shouldBe HttpStatusCode.NoContent
+            }
+        }
+
+        // ── export / import authorization ───────────────────────────────────────
+
+        test("GET network export returns 403 with network.view only") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                createGroupWithPermissions("Network Viewer", "network.view")
+                assignGlobalGroup(userId, "Network Viewer")
+                val netId = createNetwork("export-net")
+                val nodeId = createNode()
+                createServer(nodeId, netId, "srv-1")
+
+                val resp = client.get("/api/networks/$netId/export") { bearerAuth(tokenFor(userId)) }
+                resp.status shouldBe HttpStatusCode.Forbidden
+            }
+        }
+
+        test("GET network export returns 403 when server.export is missing on one member server") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                val netId = createNetwork("export-net")
+                val nodeId = createNode()
+                val s1 = createServer(nodeId, netId, "srv-1")
+                createServer(nodeId, netId, "srv-2")
+                createGroupWithPermissions("Network Viewer", "network.view")
+                assignGlobalGroup(userId, "Network Viewer")
+                createGroupWithPermissions("Export One", "server.export")
+                assignServerGroup(userId, "Export One", s1)
+
+                val resp = client.get("/api/networks/$netId/export") { bearerAuth(tokenFor(userId)) }
+                resp.status shouldBe HttpStatusCode.Forbidden
+            }
+        }
+
+        test("GET network export returns 403 with server.export but no network.view") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                createGroupWithPermissions("Exporter", "server.export")
+                assignGlobalGroup(userId, "Exporter")
+                val netId = createNetwork("export-net")
+                val nodeId = createNode()
+                createServer(nodeId, netId, "srv-1")
+
+                val resp = client.get("/api/networks/$netId/export") { bearerAuth(tokenFor(userId)) }
+                resp.status shouldBe HttpStatusCode.Forbidden
+            }
+        }
+
+        test("GET network export returns servers and env vars when allowed on every member") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                createGroupWithPermissions("Network Exporter", "network.view", "server.export")
+                assignGlobalGroup(userId, "Network Exporter")
+                val netId = createNetwork("export-net")
+                val nodeId = createNode()
+                val s1 = createServer(nodeId, netId, "srv-1")
+                createServer(nodeId, netId, "srv-2")
+                transaction {
+                    ServerEnvVars.insert {
+                        it[ServerEnvVars.serverId] = EntityID(s1, Servers)
+                        it[ServerEnvVars.key] = "DIFFICULTY"
+                        it[ServerEnvVars.value] = "hard"
+                    }
+                }
+
+                val resp = client.get("/api/networks/$netId/export") { bearerAuth(tokenFor(userId)) }
+                resp.status shouldBe HttpStatusCode.OK
+                val body = resp.body<JsonObject>()
+                body["name"]!!.jsonPrimitive.content shouldBe "export-net"
+                val servers = body["servers"]!!.jsonArray
+                servers.map { it.jsonObject["name"]!!.jsonPrimitive.content }
+                    .toSet() shouldBe setOf("srv-1", "srv-2")
+                servers.flatMap { it.jsonObject["env_vars"]?.jsonArray.orEmpty() }
+                    .any { it.jsonObject["key"]!!.jsonPrimitive.content == "DIFFICULTY" } shouldBe true
+            }
+        }
+
+        test("GET network export accepts network-scoped server.export on all members") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                val netId = createNetwork("export-net")
+                val nodeId = createNode()
+                createServer(nodeId, netId, "srv-1")
+                createServer(nodeId, netId, "srv-2")
+                createGroupWithPermissions("Scoped Network Exporter", "network.view", "server.export")
+                assignNetworkGroup(userId, "Scoped Network Exporter", netId)
+
+                val resp = client.get("/api/networks/$netId/export") { bearerAuth(tokenFor(userId)) }
+                resp.status shouldBe HttpStatusCode.OK
+            }
+        }
+
+        test("POST network import returns 403 with network.create only and creates no rows") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                createGroupWithPermissions("Network Creator Only", "network.create")
+                assignGlobalGroup(userId, "Network Creator Only")
+                val nodeId = createNode()
+
+                val resp = client.post("/api/networks/import") {
+                    bearerAuth(tokenFor(userId))
+                    contentType(ContentType.Application.Json)
+                    setBody(importNetworkBody(nodeId))
+                }
+                resp.status shouldBe HttpStatusCode.Forbidden
+                transaction {
+                    ServerNetworks.selectAll().count() shouldBe 0L
+                    Servers.selectAll().count() shouldBe 0L
+                }
+            }
+        }
+
+        test("POST network import returns 403 without server.configure and creates no rows") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                createGroupWithPermissions("Network Creator", "network.create", "server.create")
+                assignGlobalGroup(userId, "Network Creator")
+                val nodeId = createNode()
+
+                val resp = client.post("/api/networks/import") {
+                    bearerAuth(tokenFor(userId))
+                    contentType(ContentType.Application.Json)
+                    setBody(importNetworkBody(nodeId))
+                }
+                resp.status shouldBe HttpStatusCode.Forbidden
+                transaction {
+                    ServerNetworks.selectAll().count() shouldBe 0L
+                    Servers.selectAll().count() shouldBe 0L
+                }
+            }
+        }
+
+        test("POST network import returns 403 for expires_at without server.expires") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                createGroupWithPermissions("Importer", "network.create", "server.create", "server.configure")
+                assignGlobalGroup(userId, "Importer")
+                val nodeId = createNode()
+
+                val resp = client.post("/api/networks/import") {
+                    bearerAuth(tokenFor(userId))
+                    contentType(ContentType.Application.Json)
+                    setBody(importNetworkBody(nodeId, expiresAt = "2027-01-01T00:00:00Z"))
+                }
+                resp.status shouldBe HttpStatusCode.Forbidden
+                transaction { Servers.selectAll().count() shouldBe 0L }
+            }
+        }
+
+        test("POST network import returns 403 for mods without server.mods") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                createGroupWithPermissions("Importer", "network.create", "server.create", "server.configure")
+                assignGlobalGroup(userId, "Importer")
+                val nodeId = createNode()
+
+                val resp = client.post("/api/networks/import") {
+                    bearerAuth(tokenFor(userId))
+                    contentType(ContentType.Application.Json)
+                    setBody(importNetworkBody(nodeId, mods = true))
+                }
+                resp.status shouldBe HttpStatusCode.Forbidden
+                transaction { Servers.selectAll().count() shouldBe 0L }
+            }
+        }
+
+        test("POST network import returns 403 for backup_schedule without server.backup") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                createGroupWithPermissions("Importer", "network.create", "server.create", "server.configure")
+                assignGlobalGroup(userId, "Importer")
+                val nodeId = createNode()
+
+                val resp = client.post("/api/networks/import") {
+                    bearerAuth(tokenFor(userId))
+                    contentType(ContentType.Application.Json)
+                    setBody(importNetworkBody(nodeId, backupSchedule = "0 3 * * *"))
+                }
+                resp.status shouldBe HttpStatusCode.Forbidden
+                transaction { Servers.selectAll().count() shouldBe 0L }
+            }
+        }
+
+        test("POST network import succeeds with all required permissions and persists") {
+            testApplication {
+                testApp { _ -> configureNetworksTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                createGroupWithPermissions(
+                    "Importer",
+                    "network.create",
+                    "server.create",
+                    "server.configure",
+                    "server.expires",
+                    "server.mods",
+                    "server.backup"
+                )
+                assignGlobalGroup(userId, "Importer")
+                val nodeId = createNode()
+
+                val resp = client.post("/api/networks/import") {
+                    bearerAuth(tokenFor(userId))
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        importNetworkBody(
+                            nodeId,
+                            expiresAt = "2027-01-01T00:00:00Z",
+                            mods = true,
+                            backupSchedule = "0 3 * * *"
+                        )
+                    )
+                }
+                resp.status shouldBe HttpStatusCode.Created
+                resp.body<JsonObject>()["name"]!!.jsonPrimitive.content shouldBe "imported-net"
+                transaction {
+                    ServerNetworks.selectAll().count() shouldBe 1L
+                    Servers.selectAll().count() shouldBe 1L
+                    ServerMods.selectAll().count() shouldBe 1L
+                }
             }
         }
     })

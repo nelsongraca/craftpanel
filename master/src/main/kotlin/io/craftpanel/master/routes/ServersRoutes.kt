@@ -493,13 +493,17 @@ fun Route.serversRoutes(
                     code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
                 }
             }) {
-                call.requirePermission(Permission.SERVER_CREATE)
                 val req = call.receive<ImportServerRequest>()
+                call.requireServerImportPermissions(req.data)
                 val nodeId = runCatching { Uuid.parse(req.nodeId) }.getOrNull()
                     ?: throw UnprocessableException("Invalid node_id")
                 val networkId = req.networkId?.let { runCatching { Uuid.parse(it) }.getOrNull() }
                 if (req.networkId != null && networkId == null) {
                     throw UnprocessableException("Invalid network_id")
+                }
+                if (networkId != null) {
+                    if (!NetworkLookup.exists(networkId)) throw NotFoundException("Network not found")
+                    call.requireNetworkPermission(networkId, Permission.NETWORK_VIEW)
                 }
                 val row = exportService.importServer(req.data, nodeId, networkId)
                 call.respond(HttpStatusCode.Created, row.toResponse(serverHostnames, false))
