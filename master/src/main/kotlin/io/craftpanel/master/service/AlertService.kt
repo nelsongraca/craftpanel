@@ -2,6 +2,7 @@ package io.craftpanel.master.service
 
 import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.AlertAccess
+import io.craftpanel.master.auth.NotificationChannelAccessResolver
 import io.craftpanel.master.auth.Permission
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.auth.alertAccess
@@ -78,7 +79,8 @@ class AlertService(
     private val serverRepository: ServerRepository,
     private val channelRepository: NotificationChannelRepository,
     private val thresholdChannelRepository: AlertThresholdChannelRepository,
-    private val accessResolver: AccessResolver
+    private val accessResolver: AccessResolver,
+    private val channelAccessResolver: NotificationChannelAccessResolver = NotificationChannelAccessResolver(accessResolver)
 ) {
 
     fun listThresholds(userId: Uuid, scopeType: String?, scopeId: Uuid?): List<AlertThresholdResponse> {
@@ -120,7 +122,7 @@ class AlertService(
         if (!scopeExists) throw UnprocessableException("scope_id does not reference an existing ${req.scopeType.name.lowercase()}")
 
         val channelIds = parseChannelIds(req.channelIds.orEmpty())
-        validateChannels(req.scopeType, scopeKotlinId, channelIds)
+        validateChannels(userId, req.scopeType, scopeKotlinId, channelIds)
 
         val row = alertRepository.createThreshold(
             scopeType = req.scopeType.name,
@@ -146,7 +148,7 @@ class AlertService(
         }
         val scopeType = ScopeType.valueOf(row.scopeType)
         val channelIds = req.channelIds?.let { raw ->
-            parseChannelIds(raw).also { validateChannels(scopeType, row.scopeId, it) }
+            parseChannelIds(raw).also { validateChannels(userId, scopeType, row.scopeId, it) }
         }
         val triggerChanged = row.metric != req.metric ||
             row.thresholdValue != req.thresholdValue ||
@@ -168,7 +170,7 @@ class AlertService(
         if (!access.canRead(row.scopeType, row.scopeId)) throw ForbiddenException("Insufficient alert permissions for this threshold")
         val scopeType = ScopeType.valueOf(row.scopeType)
         val channelIds = parseChannelIds(req.channelIds.orEmpty())
-        validateChannels(scopeType, row.scopeId, channelIds)
+        validateChannels(userId, scopeType, row.scopeId, channelIds)
         thresholdChannelRepository.replaceForThreshold(id, channelIds)
         return row.toResponse(
             scopeName = scopeName(row.scopeType, row.scopeId, namesForNodes(listOf(row)), namesForServers(listOf(row))),
@@ -225,16 +227,20 @@ class AlertService(
         runCatching { Uuid.parse(it) }.getOrNull() ?: throw UnprocessableException("Invalid channel id")
     }.distinct()
 
-    private fun validateChannels(scopeType: ScopeType, scopeId: Uuid, channelIds: List<Uuid>) {
+    private fun validateChannels(userId: Uuid, scopeType: ScopeType, scopeId: Uuid, channelIds: List<Uuid>) {
         if (channelIds.isEmpty()) return
         val channels = channelRepository.findByIds(channelIds)
         if (channels.size != channelIds.size) throw UnprocessableException("One or more notification channels do not exist")
+        val channelAccess = channelAccessResolver.resolve(userId)
         val target = when (scopeType) {
             ScopeType.SERVER -> ChannelTarget.Server(scopeId, serverRepository.findById(scopeId)?.networkId)
             ScopeType.NODE -> ChannelTarget.Node(scopeId)
             else -> null
         }
         for (channel in channels) {
+            if (!channelAccess.canManage(channel.scopes)) {
+                throw ForbiddenException("Insufficient notification permissions for channel '${channel.name}'")
+            }
             if (!channel.enabled) throw UnprocessableException("Channel '${channel.name}' is disabled")
             if (target == null || !NotificationChannelScopeMatcher.covers(channel.scopes, target)) {
                 throw UnprocessableException("Channel '${channel.name}' cannot be attached to this scope")

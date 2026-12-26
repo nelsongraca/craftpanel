@@ -34,6 +34,7 @@ fun Route.usersRoutes(userService: UserService) {
                     code(HttpStatusCode.Created) { body<UserResponse>() }
                     code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
                     code(HttpStatusCode.Conflict) { body<ErrorResponse>() }
+                    code(HttpStatusCode.UnprocessableEntity) { body<ErrorResponse>() }
                     code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
                 }
             }) {
@@ -115,6 +116,7 @@ fun Route.usersRoutes(userService: UserService) {
                     code(HttpStatusCode.NoContent) { }
                     code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
                     code(HttpStatusCode.NotFound) { body<ErrorResponse>() }
+                    code(HttpStatusCode.UnprocessableEntity) { body<ErrorResponse>() }
                     code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
                 }
             }) {

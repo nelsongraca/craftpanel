@@ -82,26 +82,26 @@ class AuthTest : BaseSystemTest() {
 
             should("return 204 on change-password with the correct old password") {
                 val email = "pw-change-1-${System.currentTimeMillis()}@test.com"
-                createPasswordTestUser(email, "old-pw-1")
-                val userApi = authenticatedAs(email, "old-pw-1")
-                userApi.authChangePassword(ChangePasswordRequest("old-pw-1", "new-pw-1"))
+                createPasswordTestUser(email, "old-password-1")
+                val userApi = authenticatedAs(email, "old-password-1")
+                userApi.authChangePassword(ChangePasswordRequest("old-password-1", "new-password-1"))
             }
 
             should("log in with the new password after change-password") {
                 val email = "pw-change-2-${System.currentTimeMillis()}@test.com"
-                createPasswordTestUser(email, "old-pw-2")
-                val userApi = authenticatedAs(email, "old-pw-2")
-                userApi.authChangePassword(ChangePasswordRequest("old-pw-2", "new-pw-2"))
+                createPasswordTestUser(email, "old-password-2")
+                val userApi = authenticatedAs(email, "old-password-2")
+                userApi.authChangePassword(ChangePasswordRequest("old-password-2", "new-password-2"))
 
-                authenticatedAs(email, "new-pw-2").authMe()
+                authenticatedAs(email, "new-password-2").authMe()
             }
 
             should("return 400 on change-password with the wrong old password") {
                 val email = "pw-change-3-${System.currentTimeMillis()}@test.com"
-                createPasswordTestUser(email, "old-pw-3")
-                val userApi = authenticatedAs(email, "old-pw-3")
+                createPasswordTestUser(email, "old-password-3")
+                val userApi = authenticatedAs(email, "old-password-3")
                 val ex = shouldThrow<ClientException> {
-                    userApi.authChangePassword(ChangePasswordRequest("wrong-old-pw", "new-pw-3"))
+                    userApi.authChangePassword(ChangePasswordRequest("wrong-old-password", "new-password-3"))
                 }
                 ex.statusCode shouldBe 400
             }

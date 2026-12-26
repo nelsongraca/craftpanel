@@ -1,5 +1,6 @@
 package io.craftpanel.master.grpc
 
+import io.craftpanel.master.auth.SettingsRateLimiter
 import io.craftpanel.master.domain.*
 import io.craftpanel.master.grpc.handlers.*
 import io.craftpanel.master.service.AgentRuntimeSettingsService
@@ -10,6 +11,7 @@ import io.craftpanel.master.service.NodeStateReconciler
 import io.craftpanel.proto.*
 import io.grpc.Status
 import io.grpc.StatusException
+import io.ktor.server.plugins.ratelimit.RateLimiter
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.*
 import kotlinx.coroutines.flow.*
@@ -42,14 +44,23 @@ class ControlServiceImpl(
     // mc-router liveness/update state reported by the agent (node-page signal).
     private val routerStatusHandler: RouterStatusHandler,
     // Install-wide agent runtime tuning included in register/identify responses.
-    private val agentRuntimeSettingsService: AgentRuntimeSettingsService
+    private val agentRuntimeSettingsService: AgentRuntimeSettingsService,
+    // Limits unauthenticated registration attempts (RESOURCE_EXHAUSTED when exhausted).
+    private val registerNodeLimiter: RateLimiter = SettingsRateLimiter(limitProvider = { NODE_REGISTRATION_LIMIT_PER_MINUTE })
 ) : ControlServiceGrpcKt.ControlServiceCoroutineImplBase() {
 
     private val log = LoggerFactory.getLogger(ControlServiceImpl::class.java)
 
+    companion object {
+        private const val NODE_REGISTRATION_LIMIT_PER_MINUTE = 10
+    }
+
     // ── gRPC: registration / identification ──────────────────────────────────
 
     override suspend fun registerNode(request: RegisterNodeRequest): RegisterNodeResponse {
+        if (registerNodeLimiter.tryConsume() is RateLimiter.State.Exhausted) {
+            throw StatusException(Status.RESOURCE_EXHAUSTED.withDescription("Too many node registration attempts"))
+        }
         val registered = nodeRegistrationService.register(request.bootstrapToken, request.metadata.toDto())
         return registerNodeResponse {
             nodeKey = registered.rawKey

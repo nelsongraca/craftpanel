@@ -49,7 +49,7 @@ test("creates a user through the dialog", async ({page, network}) => {
 
     await page.getByRole("textbox").nth(0).fill("newbie");
     await page.getByRole("textbox").nth(1).fill("newbie@craftpanel.test");
-    await page.getByRole("textbox").nth(2).fill("secret123");
+    await page.getByRole("textbox").nth(2).fill("secret123456");
     await page.getByRole("button", {name: "Create"}).click();
 
     await expect(page.getByRole("dialog", {name: "Create User"})).not.toBeVisible();
@@ -78,8 +78,8 @@ test("resets a user password", async ({page, network}) => {
     await page.getByRole("button", {name: "Reset password"}).first().click();
     await expect(page.getByRole("dialog", {name: /Reset Password/})).toBeVisible();
 
-    await page.getByRole("textbox").nth(0).fill("newpass123");
-    await page.getByRole("textbox").nth(1).fill("newpass123");
+    await page.getByRole("textbox").nth(0).fill("newpass123456");
+    await page.getByRole("textbox").nth(1).fill("newpass123456");
     await page.getByRole("button", {name: "Reset Password", exact: true}).click();
 
     await expect(page.getByRole("dialog", {name: /Reset Password/})).not.toBeVisible();
@@ -89,7 +89,7 @@ test("shows mismatched password error", async ({page}) => {
     await page.goto("/users");
     await page.getByRole("button", {name: "Reset password"}).first().click();
 
-    await page.getByRole("textbox").nth(0).fill("newpass123");
+    await page.getByRole("textbox").nth(0).fill("newpass123456");
     await page.getByRole("textbox").nth(1).fill("different");
     await page.getByRole("button", {name: "Reset Password", exact: true}).click();
 

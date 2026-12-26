@@ -53,7 +53,8 @@ class AlertsRoutesTest :
                     repos.serverRepository,
                     NotificationChannelRepositoryImpl(),
                     AlertThresholdChannelRepositoryImpl(),
-                    accessResolver
+                    accessResolver,
+                    NotificationChannelAccessResolver(accessResolver)
                 )
             )
         }
@@ -149,7 +150,7 @@ class AlertsRoutesTest :
             }
         }
 
-        fun createChannel(name: String, scopeType: String, scopeId: Uuid): Uuid = transaction {
+        fun createChannel(name: String, scopeType: String, scopeId: Uuid?): Uuid = transaction {
             val id = NotificationChannels.insert {
                 it[NotificationChannels.type] = "GENERIC"
                 it[NotificationChannels.name] = name
@@ -625,6 +626,46 @@ class AlertsRoutesTest :
                 }
                 cleared.status shouldBe HttpStatusCode.OK
                 (cleared.body<JsonObject>()["channels"] as JsonArray).size shouldBe 0
+            }
+        }
+
+        test("attaching a channel the caller cannot manage is forbidden") {
+            testApplication {
+                testApp { _ -> configureAlertsTest() }
+                val client = jsonClient()
+                val channelOwner = createUser("channel-owner@example.com")
+                assignGlobalGroup(channelOwner, "Server Admin")
+                val node = createNode()
+                val server = createServer(node, null, "alpha")
+                val channel = createChannel("global-hook", "ALL_SERVERS", null)
+                val thresholdId = createThresholdRow("SERVER", server)
+
+                val alertOnly = createUser("alert-only@example.com")
+                assignCustomGroup(alertOnly, "server.alerts")
+                val token = tokenFor(alertOnly)
+
+                val create = client.post("/api/alerts/thresholds") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        """{"scope_type":"SERVER","scope_id":"$server","metric":"cpu_percent","threshold_value":80.0,"channel_ids":["$channel"]}"""
+                    )
+                }
+                create.status shouldBe HttpStatusCode.Forbidden
+
+                val patchChannels = client.patch("/api/alerts/thresholds/$thresholdId/channels") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"channel_ids":["$channel"]}""")
+                }
+                patchChannels.status shouldBe HttpStatusCode.Forbidden
+
+                val patchThreshold = client.patch("/api/alerts/thresholds/$thresholdId") {
+                    header("Authorization", "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"metric":"cpu_percent","threshold_value":90.0,"channel_ids":["$channel"]}""")
+                }
+                patchThreshold.status shouldBe HttpStatusCode.Forbidden
             }
         }
 

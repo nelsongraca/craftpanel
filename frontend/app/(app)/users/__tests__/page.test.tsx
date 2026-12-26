@@ -199,13 +199,13 @@ describe("UsersPage", () => {
             const passwordInput = dialog.querySelector<HTMLInputElement>('input[type="password"]')!;
             await userEv.type(usernameInput, "newuser");
             await userEv.type(emailInput, "new@test.com");
-            await userEv.type(passwordInput, "secret123");
+            await userEv.type(passwordInput, "secret123456");
 
             await userEv.click(screen.getByRole("button", {name: "Create"}));
 
             await waitFor(() => {
                 expect(createUser).toHaveBeenCalledWith({
-                    body: {username: "newuser", email: "new@test.com", password: "secret123", forcePasswordChange: false},
+                    body: {username: "newuser", email: "new@test.com", password: "secret123456", forcePasswordChange: false},
                 });
             });
             expect(listUsers).toHaveBeenCalledTimes(2);
@@ -230,7 +230,7 @@ describe("UsersPage", () => {
             const passwordInput = dialog.querySelector<HTMLInputElement>('input[type="password"]')!;
             await userEv.type(usernameInput, "dup");
             await userEv.type(emailInput, "dup@test.com");
-            await userEv.type(passwordInput, "secret");
+            await userEv.type(passwordInput, "secret123456");
 
             await userEv.click(screen.getByRole("button", {name: "Create"}));
 
@@ -457,15 +457,15 @@ describe("UsersPage", () => {
 
             const dialog = screen.getByRole("dialog");
             const passwordInputs = dialog.querySelectorAll<HTMLInputElement>('input[type="password"]');
-            await userEv.type(passwordInputs[0], "newSecret1");
-            await userEv.type(passwordInputs[1], "newSecret1");
+            await userEv.type(passwordInputs[0], "newSecret1234");
+            await userEv.type(passwordInputs[1], "newSecret1234");
 
             await userEv.click(screen.getByRole("button", {name: "Reset Password"}));
 
             await waitFor(() => {
                 expect(resetUserPassword).toHaveBeenCalledWith({
                     path: {id: "u1"},
-                    body: {password: "newSecret1", force_password_change: true},
+                    body: {password: "newSecret1234", force_password_change: true},
                 });
             });
         });
@@ -483,8 +483,8 @@ describe("UsersPage", () => {
 
             const dialog = screen.getByRole("dialog");
             const passwordInputs = dialog.querySelectorAll<HTMLInputElement>('input[type="password"]');
-            await userEv.type(passwordInputs[0], "abc123");
-            await userEv.type(passwordInputs[1], "def456");
+            await userEv.type(passwordInputs[0], "abc123456789");
+            await userEv.type(passwordInputs[1], "def456789012");
 
             await userEv.click(screen.getByRole("button", {name: "Reset Password"}));
 
@@ -508,8 +508,8 @@ describe("UsersPage", () => {
 
             const dialog = screen.getByRole("dialog");
             const passwordInputs = dialog.querySelectorAll<HTMLInputElement>('input[type="password"]');
-            await userEv.type(passwordInputs[0], "newSecret1");
-            await userEv.type(passwordInputs[1], "newSecret1");
+            await userEv.type(passwordInputs[0], "newSecret1234");
+            await userEv.type(passwordInputs[1], "newSecret1234");
 
             await userEv.click(screen.getByRole("button", {name: "Reset Password"}));
 

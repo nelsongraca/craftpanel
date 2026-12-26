@@ -30,8 +30,8 @@ class PermissionsTest : BaseSystemTest() {
 
             should("reject listing servers for a user without any assignment") {
                 val email = "perm-no-list-${System.currentTimeMillis()}@test.com"
-                createViewerUser(email, "pw")
-                withViewerApi(email, "pw") { vApi ->
+                createViewerUser(email, "password-1234")
+                withViewerApi(email, "password-1234") { vApi ->
                     val servers = vApi.listServers()
                     servers.shouldBeEmpty()
                 }
@@ -40,8 +40,8 @@ class PermissionsTest : BaseSystemTest() {
 
             should("reject listing users for a user without any assignment") {
                 val email = "perm-no-users-${System.currentTimeMillis()}@test.com"
-                createViewerUser(email, "pw")
-                withViewerApi(email, "pw") { vApi ->
+                createViewerUser(email, "password-1234")
+                withViewerApi(email, "password-1234") { vApi ->
                     val ex = shouldThrow<ClientException> { vApi.listUsers() }
                     ex.statusCode shouldBe 403
                 }
@@ -50,8 +50,8 @@ class PermissionsTest : BaseSystemTest() {
 
             should("reject viewing system settings for a user without any assignment") {
                 val email = "perm-no-settings-${System.currentTimeMillis()}@test.com"
-                createViewerUser(email, "pw")
-                withViewerApi(email, "pw") { vApi ->
+                createViewerUser(email, "password-1234")
+                withViewerApi(email, "password-1234") { vApi ->
                     val ex = shouldThrow<ClientException> { vApi.getSystemSettings() }
                     ex.statusCode shouldBe 403
                 }
@@ -60,8 +60,8 @@ class PermissionsTest : BaseSystemTest() {
 
             should("reject listing nodes for a user without any assignment") {
                 val email = "perm-no-nodes-${System.currentTimeMillis()}@test.com"
-                createViewerUser(email, "pw")
-                withViewerApi(email, "pw") { vApi ->
+                createViewerUser(email, "password-1234")
+                withViewerApi(email, "password-1234") { vApi ->
                     val ex = shouldThrow<ClientException> { vApi.listNodes() }
                     ex.statusCode shouldBe 403
                 }
@@ -70,8 +70,8 @@ class PermissionsTest : BaseSystemTest() {
 
             should("let a GLOBAL viewer list servers and see details") {
                 val email = "perm-global-view-${System.currentTimeMillis()}@test.com"
-                val (_, groupId) = createViewerUserWithGlobalAssignment(email, "pw")
-                withViewerApi(email, "pw") { vApi ->
+                val (_, groupId) = createViewerUserWithGlobalAssignment(email, "password-1234")
+                withViewerApi(email, "password-1234") { vApi ->
                     val servers = vApi.listServers()
                     servers.map { it.id } shouldContain serverId
 
@@ -87,8 +87,8 @@ class PermissionsTest : BaseSystemTest() {
 
             should("reject start/stop/delete for a GLOBAL viewer") {
                 val email = "perm-global-cmd-${System.currentTimeMillis()}@test.com"
-                val (_, groupId) = createViewerUserWithGlobalAssignment(email, "pw")
-                withViewerApi(email, "pw") { vApi ->
+                val (_, groupId) = createViewerUserWithGlobalAssignment(email, "password-1234")
+                withViewerApi(email, "password-1234") { vApi ->
                     shouldThrow<ClientException> { vApi.startServer(serverId) }.statusCode shouldBe 403
                     shouldThrow<ClientException> { vApi.stopServer(serverId) }.statusCode shouldBe 403
                     shouldThrow<ClientException> { vApi.deleteServer(serverId) }.statusCode shouldBe 403
@@ -99,8 +99,8 @@ class PermissionsTest : BaseSystemTest() {
 
             should("reject admin endpoints for a GLOBAL viewer") {
                 val email = "perm-global-admin-${System.currentTimeMillis()}@test.com"
-                val (_, groupId) = createViewerUserWithGlobalAssignment(email, "pw")
-                withViewerApi(email, "pw") { vApi ->
+                val (_, groupId) = createViewerUserWithGlobalAssignment(email, "password-1234")
+                withViewerApi(email, "password-1234") { vApi ->
                     shouldThrow<ClientException> { vApi.listUsers() }
                     shouldThrow<ClientException> { vApi.listGroups() }
                     shouldThrow<ClientException> { vApi.getSystemSettings() }
@@ -113,8 +113,8 @@ class PermissionsTest : BaseSystemTest() {
             should("show only the assigned server to a SERVER-scoped user") {
                 val otherServer = helper.createTestServer(nodeId)
                 val email = "perm-scoped-${System.currentTimeMillis()}@test.com"
-                val groupId = createScopedViewerUser(email, "pw", serverId)
-                withViewerApi(email, "pw") { vApi ->
+                val groupId = createScopedViewerUser(email, "password-1234", serverId)
+                withViewerApi(email, "password-1234") { vApi ->
                     val servers = vApi.listServers()
                     servers.map { it.id } shouldContain serverId
                     servers.map { it.id } shouldNotContain otherServer
@@ -126,8 +126,8 @@ class PermissionsTest : BaseSystemTest() {
 
             should("let a SERVER-scoped user get the assigned server") {
                 val email = "perm-scoped-get-${System.currentTimeMillis()}@test.com"
-                val groupId = createScopedViewerUser(email, "pw", serverId)
-                withViewerApi(email, "pw") { vApi ->
+                val groupId = createScopedViewerUser(email, "password-1234", serverId)
+                withViewerApi(email, "password-1234") { vApi ->
                     val server = vApi.getServer(serverId)
                     server.id shouldBe serverId
                 }
@@ -137,11 +137,11 @@ class PermissionsTest : BaseSystemTest() {
 
             should("reject login for an inactive user") {
                 val email = "perm-inactive-${System.currentTimeMillis()}@test.com"
-                val (userId, groupId) = createViewerUserWithGlobalAssignment(email, "pw")
+                val (userId, groupId) = createViewerUserWithGlobalAssignment(email, "password-1234")
                 api.updateUser(userId, PatchUserRequest(isActive = false))
                 val ex = shouldThrow<ClientException> {
                     AuthHelper(DefaultApi(basePath = masterApiUrl))
-                        .login(email = email, password = "pw")
+                        .login(email = email, password = "password-1234")
                 }
                 ex.statusCode shouldBe 401
                 api.updateUser(userId, PatchUserRequest(isActive = true))
@@ -190,7 +190,7 @@ class PermissionsTest : BaseSystemTest() {
                         CreateUserRequest(
                             username = "net-scope-${System.currentTimeMillis()}",
                             email = email,
-                            password = "pw"
+                            password = "password-1234"
                         )
                     )
                     api.createAssignment(
@@ -201,7 +201,7 @@ class PermissionsTest : BaseSystemTest() {
                             scopeId = net.id
                         )
                     )
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         val servers = vApi.listServers()
                         servers.map { it.id } shouldContain s1.id
                         servers.map { it.id } shouldContain s2.id
@@ -228,7 +228,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateUserRequest(
                         username = "start-only-${System.currentTimeMillis()}",
                         email = email,
-                        password = "pw"
+                        password = "password-1234"
                     )
                 )
                 api.createAssignment(
@@ -239,7 +239,7 @@ class PermissionsTest : BaseSystemTest() {
                     )
                 )
                 try {
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         vApi.startServer(serverId)
                         val ex = shouldThrow<ClientException> { vApi.stopServer(serverId) }
                         ex.statusCode shouldBe 403
@@ -252,11 +252,11 @@ class PermissionsTest : BaseSystemTest() {
 
             should("reject login for a deleted user") {
                 val email = "perm-deleted-${System.currentTimeMillis()}@test.com"
-                val (userId, groupId) = createViewerUserWithGlobalAssignment(email, "pw")
+                val (userId, groupId) = createViewerUserWithGlobalAssignment(email, "password-1234")
                 api.deleteUser(userId)
                 val ex = shouldThrow<ClientException> {
                     AuthHelper(DefaultApi(basePath = masterApiUrl))
-                        .login(email = email, password = "pw")
+                        .login(email = email, password = "password-1234")
                 }
                 ex.statusCode shouldBe 401
                 api.deleteGroup(groupId)
@@ -276,7 +276,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateUserRequest(
                         username = "no-view-${System.currentTimeMillis()}",
                         email = email,
-                        password = "pw"
+                        password = "password-1234"
                     )
                 )
                 api.createAssignment(
@@ -284,7 +284,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateAssignmentRequest(groupId = group.id, scopeType = "GLOBAL")
                 )
                 try {
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         val servers = vApi.listServers()
                         servers.shouldBeEmpty()
                     }
@@ -307,7 +307,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateUserRequest(
                         username = "no-users-${System.currentTimeMillis()}",
                         email = email,
-                        password = "pw"
+                        password = "password-1234"
                     )
                 )
                 api.createAssignment(
@@ -315,7 +315,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateAssignmentRequest(groupId = group.id, scopeType = "GLOBAL")
                 )
                 try {
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         val ex = shouldThrow<ClientException> { vApi.listUsers() }
                         ex.statusCode shouldBe 403
                     }
@@ -338,7 +338,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateUserRequest(
                         username = "no-settings-${System.currentTimeMillis()}",
                         email = email,
-                        password = "pw"
+                        password = "password-1234"
                     )
                 )
                 api.createAssignment(
@@ -346,7 +346,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateAssignmentRequest(groupId = group.id, scopeType = "GLOBAL")
                 )
                 try {
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         val ex = shouldThrow<ClientException> { vApi.getSystemSettings() }
                         ex.statusCode shouldBe 403
                     }
@@ -369,7 +369,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateUserRequest(
                         username = "no-groups-${System.currentTimeMillis()}",
                         email = email,
-                        password = "pw"
+                        password = "password-1234"
                     )
                 )
                 api.createAssignment(
@@ -377,7 +377,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateAssignmentRequest(groupId = group.id, scopeType = "GLOBAL")
                 )
                 try {
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         val ex = shouldThrow<ClientException> { vApi.listGroups() }
                         ex.statusCode shouldBe 403
                     }
@@ -400,7 +400,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateUserRequest(
                         username = "no-alerts-${System.currentTimeMillis()}",
                         email = email,
-                        password = "pw"
+                        password = "password-1234"
                     )
                 )
                 api.createAssignment(
@@ -408,7 +408,7 @@ class PermissionsTest : BaseSystemTest() {
                     CreateAssignmentRequest(groupId = group.id, scopeType = "GLOBAL")
                 )
                 try {
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         val ex = shouldThrow<ClientException> { vApi.listAlertThresholds() }
                         ex.statusCode shouldBe 403
                     }

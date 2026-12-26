@@ -192,6 +192,7 @@ val appModule = module {
             cipher = get(),
             router = get(),
             accessResolver = get(),
+            channelAccessResolver = get(),
             providers = get()
         )
     }
@@ -215,6 +216,7 @@ val appModule = module {
             networkRepository = get()
         )
     }
+    single { NotificationChannelAccessResolver(get()) }
     single { JwtManager(get<AppConfig>().jwt) }
     single { RefreshTokenService(userRepository = get()) }
     single { SessionGuard(userRepository = get()) }
@@ -266,7 +268,8 @@ val appModule = module {
             serverRepository = get(),
             channelRepository = get(),
             thresholdChannelRepository = get(),
-            accessResolver = get()
+            accessResolver = get(),
+            channelAccessResolver = get()
         )
     }
     single { ModService(modRepository = get(), serverRepository = get()) }

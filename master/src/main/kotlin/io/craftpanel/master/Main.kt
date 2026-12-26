@@ -2,6 +2,7 @@ package io.craftpanel.master
 
 import io.craftpanel.common.BuildInfo
 import io.craftpanel.common.ContainerNames
+import io.craftpanel.master.auth.ClientIpResolver
 import io.craftpanel.master.auth.JWT_AUTH
 import io.craftpanel.master.auth.JwtManager
 import io.craftpanel.master.auth.SettingsRateLimiter
@@ -30,7 +31,6 @@ import io.ktor.server.plugins.calllogging.*
 import io.ktor.server.plugins.contentnegotiation.*
 import io.ktor.server.plugins.cors.routing.*
 import io.ktor.server.plugins.defaultheaders.*
-import io.ktor.server.plugins.forwardedheaders.XForwardedHeaders
 import io.ktor.server.plugins.origin
 import io.ktor.server.plugins.ratelimit.*
 import io.ktor.server.plugins.statuspages.*
@@ -119,9 +119,9 @@ fun Application.module() {
             val status = call.response.status()
             val method = call.request.httpMethod.value
             val path = call.request.path()
-            val authHeader = call.request.headers[HttpHeaders.Authorization]?.take(20) ?: "none"
+            val authState = if (call.request.headers[HttpHeaders.Authorization] != null) "present" else "absent"
             val failures = call.authentication.allFailures.joinToString { it.toString() }
-            val extra = if (status == HttpStatusCode.Unauthorized) " | auth=$authHeader failures=[$failures]" else ""
+            val extra = if (status == HttpStatusCode.Unauthorized) " | auth=$authState failures=[$failures]" else ""
             "$method $path -> $status$extra"
         }
     }
@@ -158,24 +158,35 @@ fun Application.module() {
         }
     }
 
-    if (appConfig.auth.trustedProxyHops > 0) {
-        install(XForwardedHeaders) {
-            skipLastProxies(appConfig.auth.trustedProxyHops)
-        }
-    }
+    val clientIpResolver = ClientIpResolver(appConfig.auth.trustedProxyCidrs)
 
     install(RateLimit) {
         register(RateLimitName("auth-login")) {
             rateLimiter { _, _ -> SettingsRateLimiter(limitProvider = { settingsProvider.current().rateLimitLoginPerMinute }) }
-            requestKey { call -> call.request.origin.remoteHost }
+            requestKey { call ->
+                clientIpResolver.resolve(
+                    call.request.origin.remoteHost,
+                    call.request.headers.getAll(HttpHeaders.XForwardedFor).orEmpty()
+                )
+            }
         }
         register(RateLimitName("auth-refresh")) {
             rateLimiter { _, _ -> SettingsRateLimiter(limitProvider = { settingsProvider.current().rateLimitRefreshPerMinute }) }
-            requestKey { call -> call.request.origin.remoteHost }
+            requestKey { call ->
+                clientIpResolver.resolve(
+                    call.request.origin.remoteHost,
+                    call.request.headers.getAll(HttpHeaders.XForwardedFor).orEmpty()
+                )
+            }
         }
         register(RateLimitName("auth-totp-verify")) {
             rateLimiter { _, _ -> SettingsRateLimiter(limitProvider = { settingsProvider.current().rateLimitTotpVerifyPerMinute }) }
-            requestKey { call -> call.request.origin.remoteHost }
+            requestKey { call ->
+                clientIpResolver.resolve(
+                    call.request.origin.remoteHost,
+                    call.request.headers.getAll(HttpHeaders.XForwardedFor).orEmpty()
+                )
+            }
         }
     }
 

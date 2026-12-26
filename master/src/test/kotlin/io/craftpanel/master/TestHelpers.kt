@@ -2,6 +2,7 @@ package io.craftpanel.master
 
 import io.craftpanel.master.TestAgentGateway
 import io.craftpanel.master.TestRepositories
+import io.craftpanel.master.auth.SettingsRateLimiter
 import io.craftpanel.master.config.NodeConfig
 import io.craftpanel.master.domain.AgentEvent
 import io.craftpanel.master.grpc.AgentDataOps
@@ -21,6 +22,7 @@ import io.craftpanel.master.service.repo.PortRepository
 import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
 import io.craftpanel.master.service.repo.impl.PortRepositoryImpl
 import io.craftpanel.master.service.repo.impl.SettingsRepositoryImpl
+import io.ktor.server.plugins.ratelimit.RateLimiter
 import kotlinx.coroutines.flow.MutableSharedFlow
 import java.util.concurrent.ConcurrentHashMap
 
@@ -40,7 +42,8 @@ fun createTestControlServiceImpl(
     nodeStateReconciler: NodeStateReconciler,
     nodeRepository: NodeRepository = NodeRepositoryImpl(),
     agentGateway: AgentGateway = TestAgentGateway(),
-    repos: TestRepositories = TestRepositories()
+    repos: TestRepositories = TestRepositories(),
+    registerNodeLimiter: RateLimiter = SettingsRateLimiter(limitProvider = { 10 })
 ): ControlServiceImpl {
     val agentEvents = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 1024)
     val dataOpContext = DataOpContext(ConcurrentHashMap(), ConcurrentHashMap())
@@ -76,6 +79,7 @@ fun createTestControlServiceImpl(
             SettingsProvider(SettingsRepositoryImpl()),
             nodeRepository,
             agentGateway
-        )
+        ),
+        registerNodeLimiter = registerNodeLimiter
     )
 }

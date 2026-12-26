@@ -1,5 +1,6 @@
 package io.craftpanel.master.config
 
+import io.craftpanel.master.auth.ClientIpResolver
 import io.craftpanel.master.domain.ServerType
 import io.ktor.server.config.*
 
@@ -29,7 +30,7 @@ data class CorsOrigin(val host: String, val scheme: String)
 
 data class CorsConfig(val origins: List<CorsOrigin>)
 
-data class AuthConfig(val secureCookies: Boolean, val cookieDomain: String = "", val trustedProxyHops: Int = 0)
+data class AuthConfig(val secureCookies: Boolean, val cookieDomain: String = "", val trustedProxyCidrs: List<String> = emptyList())
 
 data class RateLimitConfig(val loginPerMinute: Int, val refreshPerMinute: Int, val totpVerifyPerMinute: Int = 10)
 
@@ -158,10 +159,11 @@ class AppConfig(config: ApplicationConfig) {
             ?.toBooleanStrictOrNull() ?: true,
         cookieDomain = config.propertyOrNull("auth.cookieDomain")
             ?.getString() ?: "",
-        trustedProxyHops = config.propertyOrNull("auth.trustedProxyHops")
+        trustedProxyCidrs = config.propertyOrNull("auth.trustedProxyCidrs")
             ?.getString()
-            ?.toIntOrNull()
-            ?.coerceAtLeast(0) ?: 0
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() } ?: emptyList()
     )
     val rateLimit = RateLimitConfig(
         loginPerMinute = config.propertyOrNull("rateLimit.loginPerMinute")
@@ -218,6 +220,11 @@ class AppConfig(config: ApplicationConfig) {
                 ?.getString() ?: ""
         )
     )
+
+    init {
+        // Fail fast on invalid trusted proxy configuration, even in dev profile.
+        ClientIpResolver.parseTrustedCidrs(auth.trustedProxyCidrs)
+    }
 
     fun validate() {
         if (profile == "dev") return

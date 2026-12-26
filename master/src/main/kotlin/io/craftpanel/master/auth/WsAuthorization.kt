@@ -2,10 +2,12 @@ package io.craftpanel.master.auth
 
 import io.ktor.server.application.*
 import io.ktor.websocket.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.slf4j.LoggerFactory
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.uuid.Uuid
@@ -58,15 +60,25 @@ class WsAuthorization(private val wsTicketService: WsTicketService, private val 
     fun hasPermission(userId: Uuid, permission: Permission, serverId: Uuid? = null, networkId: Uuid? = null): Boolean = accessResolver.hasPermission(userId, permission, serverId, networkId)
 }
 
+private val wsAuthorizationLog = LoggerFactory.getLogger("io.craftpanel.master.auth.WsAuthorization")
+
 /**
  * Runs [check] every [interval] on the socket's scope; when it returns false, runs [onRevoked] and
- * stops. A transient failure (exception) is treated as "still allowed" and retried next tick, so a
- * momentary DB error never drops a healthy session.
+ * stops. A failure (exception) fails closed: it is logged and treated as revoked rather than
+ * keeping a socket alive whose permissions can no longer be verified.
  */
 fun CoroutineScope.revalidatePeriodically(interval: Duration = 5.minutes, check: () -> Boolean, onRevoked: suspend () -> Unit): Job = launch {
     while (true) {
         delay(interval)
-        if (!runCatching { check() }.getOrDefault(true)) {
+        val allowed = try {
+            check()
+        } catch (ex: CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            wsAuthorizationLog.warn("WebSocket authorization revalidation failed; closing session", ex)
+            false
+        }
+        if (!allowed) {
             onRevoked()
             break
         }

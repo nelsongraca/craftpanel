@@ -73,7 +73,8 @@ class NotificationChannelsRoutesTest :
                 nodeRepository = NodeRepositoryImpl(),
                 cipher = cipher,
                 router = ThresholdChannelRouter(AlertThresholdChannelRepositoryImpl(), channelRepository, sender),
-                accessResolver = accessResolver
+                accessResolver = accessResolver,
+                channelAccessResolver = NotificationChannelAccessResolver(accessResolver)
             )
             notificationChannelRoutes(service)
         }

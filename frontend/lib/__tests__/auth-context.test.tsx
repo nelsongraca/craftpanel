@@ -56,12 +56,12 @@ function TestLogoutAll() {
 
 function TestChangePassword() {
     const {changePassword} = useAuth()
-    return <button onClick={() => changePassword('old', 'new')}>change pw</button>
+    return <button onClick={() => changePassword('old', 'new-password-123')}>change pw</button>
 }
 
 function TestForceChangePassword() {
     const {forceChangePassword} = useAuth()
-    return <button onClick={() => forceChangePassword('new')}>force change pw</button>
+    return <button onClick={() => forceChangePassword('new-password-123')}>force change pw</button>
 }
 
 const mockUser = {
@@ -355,7 +355,7 @@ describe('AuthProvider', () => {
         })
 
         await waitFor(() => {
-            expect(generated.authChangePassword).toHaveBeenCalledWith({body: {old_password: 'old', new_password: 'new'}})
+            expect(generated.authChangePassword).toHaveBeenCalledWith({body: {old_password: 'old', new_password: 'new-password-123'}})
         })
         await waitFor(() => {
             expect(screen.getByTestId('user')).toHaveTextContent('u@test.com')
@@ -374,7 +374,7 @@ describe('AuthProvider', () => {
             return (
                 <button onClick={async () => {
                     try {
-                        await changePassword('wrong', 'new')
+                        await changePassword('wrong', 'new-password-123')
                     } catch (e) {
                         caughtMessage = (e as Error).message
                     }
@@ -406,7 +406,7 @@ describe('AuthProvider', () => {
         })
 
         await waitFor(() => {
-            expect(generated.authChangePassword).toHaveBeenCalledWith({body: {old_password: '', new_password: 'new'}})
+            expect(generated.authChangePassword).toHaveBeenCalledWith({body: {old_password: '', new_password: 'new-password-123'}})
         })
         await waitFor(() => {
             expect(screen.getByTestId('user')).toHaveTextContent('u@test.com')
@@ -425,7 +425,7 @@ describe('AuthProvider', () => {
             return (
                 <button onClick={async () => {
                     try {
-                        await forceChangePassword('new')
+                        await forceChangePassword('new-password-123')
                     } catch (e) {
                         caughtMessage = (e as Error).message
                     }

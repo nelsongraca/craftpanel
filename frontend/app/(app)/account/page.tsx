@@ -8,6 +8,7 @@ import {authTotpDisable, authTotpStatus} from "@/lib/generated";
 import type {TotpStatus} from "@/lib/types";
 import {BTN_GHOST, BTN_PRIMARY, Field, TextField} from "@/components/ui/form-elements";
 import {TotpSetupModal} from "@/components/auth/TotpSetupModal";
+import {TotpRegenerateRecoveryCodesModal} from "@/components/auth/TotpRegenerateRecoveryCodesModal";
 import {NotificationSettings} from "@/components/notifications/NotificationSettings";
 import {ThemeToggle, themeHint} from "@/app/components/ThemeControl";
 import {useThemeMode} from "@/lib/hooks/useTheme";
@@ -19,7 +20,9 @@ export default function AccountPage() {
     const [statusError, setStatusError] = useState("");
     const [setupOpen, setSetupOpen] = useState(false);
     const [disableOpen, setDisableOpen] = useState(false);
+    const [regenerateOpen, setRegenerateOpen] = useState(false);
     const [code, setCode] = useState("");
+    const [disablePassword, setDisablePassword] = useState("");
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     const [pwOld, setPwOld] = useState("");
@@ -44,7 +47,7 @@ export default function AccountPage() {
     async function disable() {
         setError("");
         setBusy(true);
-        const {error: apiError} = await authTotpDisable({body: {code: code.trim()}});
+        const {error: apiError} = await authTotpDisable({body: {code: code.trim(), password: disablePassword}});
         setBusy(false);
         if (apiError) {
             setError(apiError.message ?? "Invalid verification code");
@@ -52,6 +55,7 @@ export default function AccountPage() {
         }
         setDisableOpen(false);
         setCode("");
+        setDisablePassword("");
         setStatus(null);
         void loadStatus();
     }
@@ -215,7 +219,10 @@ export default function AccountPage() {
                     )}
 
                     {status?.enabled && (
-                        <div className="flex justify-end">
+                        <div className="flex justify-end gap-2">
+                            <button className={BTN_GHOST} onClick={() => setRegenerateOpen(true)}>
+                                Regenerate recovery codes
+                            </button>
                             <button className={BTN_GHOST} onClick={() => setDisableOpen((o) => !o)}>
                                 Disable TOTP
                             </button>
@@ -245,6 +252,17 @@ export default function AccountPage() {
                                     Enter a code from your authenticator app to confirm.
                                 </p>
                             </Field>
+                            <Field label="Current password" htmlFor="totp-disable-password">
+                                <TextField
+                                    id="totp-disable-password"
+                                    type="password"
+                                    value={disablePassword}
+                                    onChange={(e) => setDisablePassword(e.target.value)}
+                                    placeholder="Current password"
+                                    autoComplete="current-password"
+                                    required
+                                />
+                            </Field>
                             {error && <p className="text-xs text-error">{error}</p>}
                             <div className="flex justify-end gap-2">
                                 <button type="button" className={BTN_GHOST} onClick={() => setDisableOpen(false)}>
@@ -253,7 +271,7 @@ export default function AccountPage() {
                                 <button
                                     type="submit"
                                     className={BTN_PRIMARY}
-                                    disabled={busy || code.trim().length !== 6}
+                                    disabled={busy || code.trim().length !== 6 || disablePassword.length === 0}
                                 >
                                     {busy ? "Disabling…" : "Disable 2FA"}
                                 </button>
@@ -264,6 +282,13 @@ export default function AccountPage() {
 
                 {setupOpen && (
                     <TotpSetupModal onClose={() => setSetupOpen(false)} onEnabled={() => void loadStatus()} />
+                )}
+
+                {regenerateOpen && (
+                    <TotpRegenerateRecoveryCodesModal
+                        onClose={() => setRegenerateOpen(false)}
+                        onRegenerated={() => void loadStatus()}
+                    />
                 )}
 
                 {/* ── Sessions ────────────────────────────────────────────── */}

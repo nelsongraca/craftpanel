@@ -2,6 +2,8 @@ package io.craftpanel.master.grpc
 
 import io.craftpanel.master.TestDatabase
 import io.craftpanel.master.TestRepositories
+import io.craftpanel.master.auth.SettingsRateLimiter
+import io.craftpanel.master.createTestControlServiceImpl
 import io.craftpanel.master.createTestNodeRegistrationService
 import io.craftpanel.master.database.schema.Nodes
 import io.craftpanel.master.database.schema.Servers
@@ -15,6 +17,8 @@ import io.craftpanel.master.service.SettingsProvider
 import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
 import io.craftpanel.master.service.repo.impl.SettingsRepositoryImpl
 import io.craftpanel.proto.*
+import io.grpc.Status
+import io.grpc.StatusException
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -27,6 +31,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.uuid.Uuid
 
 class ControlServiceImplTest :
@@ -112,6 +117,38 @@ class ControlServiceImplTest :
             Servers.selectAll()
                 .where { Servers.id eq serverId }
                 .first()[Servers.status]
+        }
+
+        // -------------------------------------------------------------------------
+        // registerNode — unauthenticated attempts are rate limited
+        // -------------------------------------------------------------------------
+
+        test("registerNode is rate limited and over-limit attempts create no node") {
+            runBlocking {
+                val rateLimitNodeRepository = NodeRepositoryImpl()
+                val limitedService = createTestControlServiceImpl(
+                    nodeStateReconciler = NodeStateReconciler(rateLimitNodeRepository),
+                    nodeRepository = rateLimitNodeRepository,
+                    registerNodeLimiter = SettingsRateLimiter(
+                        limitProvider = { 1 },
+                        refillPeriod = 1.minutes,
+                        clock = { 1_000L }
+                    )
+                )
+                val request = registerNodeRequest {
+                    bootstrapToken = "test-token"
+                    metadata = nodeMetadata { hostname = "rate-limited-node" }
+                }
+
+                val first = limitedService.registerNode(request)
+                (first.nodeKey.isNotBlank()) shouldBe true
+                transaction { Nodes.selectAll().count() } shouldBe 1L
+
+                val ex = shouldThrow<StatusException> { limitedService.registerNode(request) }
+                ex.status.code shouldBe Status.Code.RESOURCE_EXHAUSTED
+                ex.status.description shouldBe "Too many node registration attempts"
+                transaction { Nodes.selectAll().count() } shouldBe 1L
+            }
         }
 
         // -------------------------------------------------------------------------

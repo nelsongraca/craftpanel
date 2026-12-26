@@ -1,5 +1,6 @@
 package io.craftpanel.master.auth.routes
 
+import dev.samstevens.totp.code.DefaultCodeGenerator
 import io.craftpanel.master.TestDatabase
 import io.craftpanel.master.auth.*
 import io.craftpanel.master.config.JwtConfig
@@ -7,6 +8,7 @@ import io.craftpanel.master.crypto.SecretCipher
 import io.craftpanel.master.database.schema.*
 import io.craftpanel.master.service.ForbiddenException
 import io.craftpanel.master.service.UnauthorizedException
+import io.craftpanel.master.service.UnprocessableException
 import io.craftpanel.master.service.repo.impl.RecoveryCodeRepositoryImpl
 import io.craftpanel.master.service.repo.impl.UserRepositoryImpl
 import io.craftpanel.master.testAccessResolver
@@ -15,6 +17,7 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.ktor.client.HttpClient
 import io.ktor.client.call.*
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
@@ -48,6 +51,7 @@ class AuthRoutesTest :
         val jwtManager = JwtManager(jwtConfig)
         val userRepository = UserRepositoryImpl()
         val refreshTokenService = RefreshTokenService(userRepository)
+        val wsTicketService = WsTicketService()
         val recoveryCodeRepository = RecoveryCodeRepositoryImpl()
         val totpService = TotpService(
             SecretCipher(
@@ -67,6 +71,7 @@ class AuthRoutesTest :
             install(StatusPages) {
                 exception<UnauthorizedException> { call, ex -> call.respond(HttpStatusCode.Unauthorized, mapOf("message" to (ex.message ?: "Unauthorized"))) }
                 exception<ForbiddenException> { call, ex -> call.respond(HttpStatusCode.Forbidden, mapOf("message" to (ex.message ?: "Forbidden"))) }
+                exception<UnprocessableException> { call, ex -> call.respond(HttpStatusCode.UnprocessableEntity, mapOf("message" to (ex.message ?: "Unprocessable"))) }
             }
             install(RateLimit) {
                 register(RateLimitName("auth-login")) { rateLimiter(limit = 1000, refillPeriod = Duration.INFINITE) }
@@ -85,7 +90,7 @@ class AuthRoutesTest :
                     }
                 }
             }
-            routing { authRoutes(jwtManager, refreshTokenService, TrustedDeviceService(userRepository), WsTicketService(), userRepository, totpService, recoveryCodeRepository) }
+            routing { authRoutes(jwtManager, refreshTokenService, TrustedDeviceService(userRepository), wsTicketService, userRepository, totpService, recoveryCodeRepository) }
         }
 
         fun ApplicationTestBuilder.jsonClient() = createClient {
@@ -185,6 +190,18 @@ class AuthRoutesTest :
 
         fun HttpResponse.refreshCookieHeader(): String? = headers.getAll(HttpHeaders.SetCookie)
             ?.find { it.startsWith("refresh_token=") }
+
+        fun lastLoginAt(userId: Uuid) = transaction {
+            Users.selectAll()
+                .where { Users.id eq userId }
+                .first()[Users.lastLoginAt]
+        }
+
+        fun clearLastLogin(userId: Uuid) {
+            transaction {
+                Users.update({ Users.id eq userId }) { it[Users.lastLoginAt] = null }
+            }
+        }
 
         suspend fun ApplicationTestBuilder.login(email: String = "alice@example.com", password: String = "hunter2"): Pair<String, String> {
             val response = jsonClient().post("/api/auth/login") {
@@ -421,6 +438,30 @@ class AuthRoutesTest :
             }
         }
 
+        test("logout revokes outstanding WS tickets for the user") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+
+                val (accessToken, refreshToken) = login()
+
+                val firstTicket = client.post("/api/auth/ws-ticket") { bearerAuth(accessToken) }
+                    .body<WsTicketResponse>().ticket
+                wsTicketService.consume(firstTicket) shouldBe userId
+
+                val secondTicket = client.post("/api/auth/ws-ticket") { bearerAuth(accessToken) }
+                    .body<WsTicketResponse>().ticket
+
+                client.post("/api/auth/logout") {
+                    bearerAuth(accessToken)
+                    cookie("refresh_token", refreshToken)
+                }.status shouldBe HttpStatusCode.NoContent
+
+                wsTicketService.consume(secondTicket) shouldBe null
+            }
+        }
+
         // -------------------------------------------------------------------------
         // logout-all
         // -------------------------------------------------------------------------
@@ -482,7 +523,7 @@ class AuthRoutesTest :
                 val response = client.post("/api/auth/change-password") {
                     bearerAuth(accessToken)
                     contentType(ContentType.Application.Json)
-                    setBody(ChangePasswordRequest("hunter2", "newpwd123"))
+                    setBody(ChangePasswordRequest("hunter2", "new-password-123"))
                 }
 
                 response.status shouldBe HttpStatusCode.NoContent
@@ -507,7 +548,7 @@ class AuthRoutesTest :
                 client.post("/api/auth/change-password") {
                     bearerAuth(originalAccessToken)
                     contentType(ContentType.Application.Json)
-                    setBody(ChangePasswordRequest("hunter2", "newpwd456"))
+                    setBody(ChangePasswordRequest("hunter2", "new-password-456"))
                 }.status shouldBe HttpStatusCode.NoContent
 
                 client.post("/api/auth/refresh") { cookie("refresh_token", originalRefreshToken) }
@@ -526,7 +567,7 @@ class AuthRoutesTest :
                 val response = client.post("/api/auth/change-password") {
                     bearerAuth(accessToken)
                     contentType(ContentType.Application.Json)
-                    setBody(ChangePasswordRequest("wrong-old-pw", "newpwd123"))
+                    setBody(ChangePasswordRequest("wrong-old-pw", "new-password-123"))
                 }
 
                 response.status shouldBe HttpStatusCode.BadRequest
@@ -541,7 +582,7 @@ class AuthRoutesTest :
 
                 client.post("/api/auth/change-password") {
                     contentType(ContentType.Application.Json)
-                    setBody(ChangePasswordRequest("hunter2", "newpwd123"))
+                    setBody(ChangePasswordRequest("hunter2", "new-password-123"))
                 }.status shouldBe HttpStatusCode.Unauthorized
             }
         }
@@ -557,7 +598,7 @@ class AuthRoutesTest :
                 client.post("/api/auth/change-password") {
                     bearerAuth(accessToken)
                     contentType(ContentType.Application.Json)
-                    setBody(ChangePasswordRequest("hunter2", "newpwd789"))
+                    setBody(ChangePasswordRequest("hunter2", "new-password-789"))
                 }.status shouldBe HttpStatusCode.NoContent
 
                 client.post("/api/auth/login") {
@@ -567,7 +608,7 @@ class AuthRoutesTest :
 
                 val newLogin = client.post("/api/auth/login") {
                     contentType(ContentType.Application.Json)
-                    setBody(LoginRequest("alice@example.com", "newpwd789"))
+                    setBody(LoginRequest("alice@example.com", "new-password-789"))
                 }
 
                 newLogin.status shouldBe HttpStatusCode.OK
@@ -609,7 +650,7 @@ class AuthRoutesTest :
                 val response = client.post("/api/auth/change-password") {
                     bearerAuth(accessToken)
                     contentType(ContentType.Application.Json)
-                    setBody(ChangePasswordRequest("", "brandnewpw1"))
+                    setBody(ChangePasswordRequest("", "brand-new-password-1"))
                 }
 
                 response.status shouldBe HttpStatusCode.NoContent
@@ -630,7 +671,7 @@ class AuthRoutesTest :
                 client.post("/api/auth/change-password") {
                     bearerAuth(accessToken)
                     contentType(ContentType.Application.Json)
-                    setBody(ChangePasswordRequest("hunter2", "newpwd123"))
+                    setBody(ChangePasswordRequest("hunter2", "new-password-123"))
                 }.status shouldBe HttpStatusCode.NoContent
 
                 trustedDeviceService.isValid(userId, deviceToken, "device-fp", "TestAgent/1.0") shouldBe false
@@ -648,15 +689,71 @@ class AuthRoutesTest :
                 client.post("/api/auth/change-password") {
                     bearerAuth(accessToken)
                     contentType(ContentType.Application.Json)
-                    setBody(ChangePasswordRequest("", "brandnewpw1"))
+                    setBody(ChangePasswordRequest("", "brand-new-password-1"))
                 }.status shouldBe HttpStatusCode.NoContent
 
                 val newLogin = client.post("/api/auth/login") {
                     contentType(ContentType.Application.Json)
-                    setBody(LoginRequest("alice@example.com", "brandnewpw1"))
+                    setBody(LoginRequest("alice@example.com", "brand-new-password-1"))
                 }
                 newLogin.status shouldBe HttpStatusCode.OK
                 newLogin.body<LoginResponse>().mustChangePassword shouldBe false
+            }
+        }
+
+        test("change-password rejects passwords shorter than 12, longer than 256, or blank") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (accessToken, _) = login()
+                val invalidPasswords = listOf("short", "a".repeat(257), "   ")
+
+                invalidPasswords.forEach { newPassword ->
+                    val response = client.post("/api/auth/change-password") {
+                        bearerAuth(accessToken)
+                        contentType(ContentType.Application.Json)
+                        setBody(ChangePasswordRequest("hunter2", newPassword))
+                    }
+                    response.status shouldBe HttpStatusCode.UnprocessableEntity
+                }
+
+                client.post("/api/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    setBody(LoginRequest("alice@example.com", "hunter2"))
+                }.status shouldBe HttpStatusCode.OK
+            }
+        }
+
+        test("change-password rejects a new password equal to the current one") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser(password = "current-password-1")
+
+                val (accessToken, _) = login(password = "current-password-1")
+
+                val response = client.post("/api/auth/change-password") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(ChangePasswordRequest("current-password-1", "current-password-1"))
+                }
+                response.status shouldBe HttpStatusCode.UnprocessableEntity
+            }
+        }
+
+        test("login still works with an existing short password") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser(password = "hunter2")
+
+                val response = client.post("/api/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    setBody(LoginRequest("alice@example.com", "hunter2"))
+                }
+                response.status shouldBe HttpStatusCode.OK
             }
         }
 
@@ -695,7 +792,7 @@ class AuthRoutesTest :
                 val change = client.post("/api/auth/change-password") {
                     bearerAuth(accessToken)
                     contentType(ContentType.Application.Json)
-                    setBody(ChangePasswordRequest("", "newpass123"))
+                    setBody(ChangePasswordRequest("", "new-password-7"))
                 }
                 change.status shouldBe HttpStatusCode.NoContent
                 val newRefreshToken = change.refreshTokenCookie()
@@ -903,18 +1000,33 @@ class AuthRoutesTest :
         // -------------------------------------------------------------------------
 
         fun totpCode(secret: String): String {
-            val generator = dev.samstevens.totp.code.DefaultCodeGenerator()
+            val generator = DefaultCodeGenerator()
             val timeIndex = System.currentTimeMillis() / 1000L / 30L
             return generator.generate(secret, timeIndex)
         }
 
-        suspend fun io.ktor.client.HttpClient.setupTotp(accessToken: String): TotpSetupResponse {
-            val setup = post("/api/auth/totp/setup") { bearerAuth(accessToken) }
-                .body<TotpSetupResponse>()
+        fun wrongTotpCode(secret: String): String {
+            val generator = DefaultCodeGenerator()
+            val timeIndex = System.currentTimeMillis() / 1000L / 30L
+            val valid = (-1L..1L).map { generator.generate(secret, timeIndex + it) }.toSet()
+            return generateSequence(0) { it + 1 }
+                .map { it.toString().padStart(6, '0') }
+                .first { it !in valid }
+        }
+
+        suspend fun HttpClient.setupTotp(accessToken: String, password: String = "hunter2"): TotpSetupResponse {
+            val setup = post("/api/auth/totp/setup") {
+                bearerAuth(accessToken)
+                contentType(ContentType.Application.Json)
+                setBody(TotpSetupRequest(password))
+            }.body<TotpSetupResponse>()
             setup.secret.isNotBlank() shouldBe true
             setup.qrDataUri.startsWith("data:image/png;base64,") shouldBe true
             setup.recoveryCodes.size shouldBe 10
-            setup.recoveryCodes.forEach { it.length shouldBe 8 }
+            setup.recoveryCodes.forEach {
+                it.length shouldBe 8
+                it.all(Char::isDigit) shouldBe true
+            }
 
             val enable = post("/api/auth/totp/enable") {
                 bearerAuth(accessToken)
@@ -1097,6 +1209,56 @@ class AuthRoutesTest :
             }
         }
 
+        test("recovery code with wrong code returns 401 and does not consume any code") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (accessToken, _) = login()
+                client.setupTotp(accessToken)
+
+                val challenge = client.post("/api/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    setBody(LoginRequest("alice@example.com", "hunter2"))
+                }.body<LoginResponse>()
+
+                val wrong = client.post("/api/auth/totp-recovery") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRecoveryRequest(challenge.tempToken!!, "not-a-code"))
+                }
+                wrong.status shouldBe HttpStatusCode.Unauthorized
+
+                client.get("/api/auth/totp/status") { bearerAuth(accessToken) }
+                    .body<TotpStatusResponse>().recoveryCodesRemaining shouldBe 10
+            }
+        }
+
+        test("legacy SHA-256 recovery code hash still consumes once") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                transaction {
+                    Users.update({ Users.id eq userId }) { it[Users.totpEnabled] = true }
+                }
+                recoveryCodeRepository.insert(userId, listOf(totpService.hashLegacyRecoveryCode("12345678")))
+                val tempToken = jwtManager.generateTotpTempToken(userId)
+
+                val first = client.post("/api/auth/totp-recovery") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRecoveryRequest(tempToken, "12345678"))
+                }
+                first.status shouldBe HttpStatusCode.OK
+
+                val replay = client.post("/api/auth/totp-recovery") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRecoveryRequest(tempToken, "12345678"))
+                }
+                replay.status shouldBe HttpStatusCode.Unauthorized
+            }
+        }
+
         test("recovery code with garbage temp token returns 401") {
             testApplication {
                 application { configureTest() }
@@ -1116,7 +1278,11 @@ class AuthRoutesTest :
                 createUser()
 
                 val (accessToken, _) = login()
-                client.post("/api/auth/totp/setup") { bearerAuth(accessToken) }
+                client.post("/api/auth/totp/setup") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpSetupRequest("hunter2"))
+                }
                     .status shouldBe HttpStatusCode.OK
 
                 val enable = client.post("/api/auth/totp/enable") {
@@ -1147,6 +1313,56 @@ class AuthRoutesTest :
             }
         }
 
+        test("setup with wrong password returns 400 and does not change secret or recovery codes") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+
+                val (accessToken, _) = login()
+                val response = client.post("/api/auth/totp/setup") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpSetupRequest("wrong-password"))
+                }
+                response.status shouldBe HttpStatusCode.BadRequest
+                response.bodyAsText() shouldContain "Current password is incorrect"
+
+                val storedSecret = transaction {
+                    Users.selectAll()
+                        .where { Users.id eq userId }
+                        .first()[Users.totpSecret]
+                }
+                storedSecret shouldBe null
+                recoveryCodeRepository.countRemaining(userId) shouldBe 0
+            }
+        }
+
+        test("setup with missing password returns 400 and does not change secret or recovery codes") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+
+                val (accessToken, _) = login()
+                val response = client.post("/api/auth/totp/setup") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody("{}")
+                }
+                response.status shouldBe HttpStatusCode.BadRequest
+                response.bodyAsText() shouldContain "Current password is incorrect"
+
+                val storedSecret = transaction {
+                    Users.selectAll()
+                        .where { Users.id eq userId }
+                        .first()[Users.totpSecret]
+                }
+                storedSecret shouldBe null
+                recoveryCodeRepository.countRemaining(userId) shouldBe 0
+            }
+        }
+
         test("setup when already enabled returns 409") {
             testApplication {
                 application { configureTest() }
@@ -1156,7 +1372,11 @@ class AuthRoutesTest :
                 val (accessToken, _) = login()
                 client.setupTotp(accessToken)
 
-                client.post("/api/auth/totp/setup") { bearerAuth(accessToken) }
+                client.post("/api/auth/totp/setup") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpSetupRequest("hunter2"))
+                }
                     .status shouldBe HttpStatusCode.Conflict
             }
         }
@@ -1191,7 +1411,7 @@ class AuthRoutesTest :
                     bearerAuth(accessToken)
                     cookie("refresh_token", refreshToken)
                     contentType(ContentType.Application.Json)
-                    setBody(TotpDisableRequest(totpCode(setup.secret)))
+                    setBody(TotpDisableRequest(totpCode(setup.secret), "hunter2"))
                 }
                 disable.status shouldBe HttpStatusCode.NoContent
 
@@ -1234,7 +1454,7 @@ class AuthRoutesTest :
                     bearerAuth(accessToken1)
                     cookie("refresh_token", refreshToken1)
                     contentType(ContentType.Application.Json)
-                    setBody(TotpDisableRequest(totpCode(setup.secret)))
+                    setBody(TotpDisableRequest(totpCode(setup.secret), "hunter2"))
                 }
                 disable.status shouldBe HttpStatusCode.NoContent
 
@@ -1257,11 +1477,59 @@ class AuthRoutesTest :
                 client.post("/api/auth/totp/disable") {
                     bearerAuth(accessToken)
                     contentType(ContentType.Application.Json)
-                    setBody(TotpDisableRequest("000000"))
+                    setBody(TotpDisableRequest("000000", "hunter2"))
                 }.status shouldBe HttpStatusCode.BadRequest
 
                 client.get("/api/auth/totp/status") { bearerAuth(accessToken) }
                     .body<TotpStatusResponse>().enabled shouldBe true
+            }
+        }
+
+        test("disable with wrong password returns 400 and keeps TOTP enabled") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (accessToken, _) = login()
+                val setup = client.setupTotp(accessToken)
+
+                val disable = client.post("/api/auth/totp/disable") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpDisableRequest(totpCode(setup.secret), "wrong-password"))
+                }
+                disable.status shouldBe HttpStatusCode.BadRequest
+                disable.bodyAsText() shouldContain "Current password is incorrect"
+
+                val status = client.get("/api/auth/totp/status") { bearerAuth(accessToken) }
+                    .body<TotpStatusResponse>()
+                status.enabled shouldBe true
+                status.recoveryCodesRemaining shouldBe 10
+            }
+        }
+
+        test("disable with missing password returns 400 and keeps TOTP enabled") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (accessToken, _) = login()
+                val setup = client.setupTotp(accessToken)
+
+                val disable = client.post("/api/auth/totp/disable") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"code":"${totpCode(setup.secret)}"}""")
+                }
+                disable.status shouldBe HttpStatusCode.BadRequest
+                disable.bodyAsText() shouldContain "Current password is incorrect"
+
+                val status = client.get("/api/auth/totp/status") { bearerAuth(accessToken) }
+                    .body<TotpStatusResponse>()
+                status.enabled shouldBe true
+                status.recoveryCodesRemaining shouldBe 10
             }
         }
 
@@ -1276,8 +1544,175 @@ class AuthRoutesTest :
                 client.post("/api/auth/totp/disable") {
                     bearerAuth(accessToken)
                     contentType(ContentType.Application.Json)
-                    setBody(TotpDisableRequest("123456"))
+                    setBody(TotpDisableRequest("123456", "hunter2"))
                 }.status shouldBe HttpStatusCode.BadRequest
+            }
+        }
+
+        test("regenerate recovery codes returns 10 unique codes, replaces old and legacy rows, and new codes consume once") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+
+                val (accessToken, _) = login()
+                val setup = client.setupTotp(accessToken)
+                recoveryCodeRepository.insert(userId, listOf(totpService.hashLegacyRecoveryCode("12345678")))
+                recoveryCodeRepository.countRemaining(userId) shouldBe 11
+
+                val response = client.post("/api/auth/totp/recovery-codes/regenerate") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRegenerateRecoveryCodesRequest("hunter2", totpCode(setup.secret)))
+                }
+                response.status shouldBe HttpStatusCode.OK
+                val newCodes = response.body<TotpRecoveryCodesResponse>().recoveryCodes
+                newCodes.size shouldBe 10
+                newCodes.toSet().size shouldBe 10
+                newCodes.forEach {
+                    it.length shouldBe 8
+                    it.all(Char::isDigit) shouldBe true
+                }
+
+                val status = client.get("/api/auth/totp/status") { bearerAuth(accessToken) }
+                    .body<TotpStatusResponse>()
+                status.enabled shouldBe true
+                status.recoveryCodesRemaining shouldBe 10
+
+                val tempToken = jwtManager.generateTotpTempToken(userId)
+                val oldCode = setup.recoveryCodes.firstOrNull { it !in newCodes }
+                    ?: error("expected a replaced old recovery code")
+                client.post("/api/auth/totp-recovery") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRecoveryRequest(tempToken, oldCode))
+                }.status shouldBe HttpStatusCode.Unauthorized
+
+                if ("12345678" !in newCodes) {
+                    client.post("/api/auth/totp-recovery") {
+                        contentType(ContentType.Application.Json)
+                        setBody(TotpRecoveryRequest(tempToken, "12345678"))
+                    }.status shouldBe HttpStatusCode.Unauthorized
+                }
+
+                val newCode = newCodes.first()
+                client.post("/api/auth/totp-recovery") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRecoveryRequest(tempToken, newCode))
+                }.status shouldBe HttpStatusCode.OK
+
+                client.post("/api/auth/totp-recovery") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRecoveryRequest(tempToken, newCode))
+                }.status shouldBe HttpStatusCode.Unauthorized
+
+                client.get("/api/auth/totp/status") { bearerAuth(accessToken) }
+                    .body<TotpStatusResponse>().recoveryCodesRemaining shouldBe 9
+            }
+        }
+
+        test("regenerate recovery codes with wrong password returns 400 and keeps existing codes") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+
+                val (accessToken, _) = login()
+                val setup = client.setupTotp(accessToken)
+
+                val response = client.post("/api/auth/totp/recovery-codes/regenerate") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRegenerateRecoveryCodesRequest("wrong-password", totpCode(setup.secret)))
+                }
+                response.status shouldBe HttpStatusCode.BadRequest
+                response.bodyAsText() shouldContain "Current password is incorrect"
+
+                client.get("/api/auth/totp/status") { bearerAuth(accessToken) }
+                    .body<TotpStatusResponse>().recoveryCodesRemaining shouldBe 10
+
+                val tempToken = jwtManager.generateTotpTempToken(userId)
+                client.post("/api/auth/totp-recovery") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRecoveryRequest(tempToken, setup.recoveryCodes.first()))
+                }.status shouldBe HttpStatusCode.OK
+            }
+        }
+
+        test("regenerate recovery codes with wrong TOTP code returns 400 and keeps existing codes") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+
+                val (accessToken, _) = login()
+                val setup = client.setupTotp(accessToken)
+
+                val response = client.post("/api/auth/totp/recovery-codes/regenerate") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRegenerateRecoveryCodesRequest("hunter2", wrongTotpCode(setup.secret)))
+                }
+                response.status shouldBe HttpStatusCode.BadRequest
+                response.bodyAsText() shouldContain "Invalid verification code"
+
+                client.get("/api/auth/totp/status") { bearerAuth(accessToken) }
+                    .body<TotpStatusResponse>().recoveryCodesRemaining shouldBe 10
+
+                val tempToken = jwtManager.generateTotpTempToken(userId)
+                client.post("/api/auth/totp-recovery") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRecoveryRequest(tempToken, setup.recoveryCodes.first()))
+                }.status shouldBe HttpStatusCode.OK
+            }
+        }
+
+        test("regenerate recovery codes when TOTP is disabled returns 400") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (accessToken, _) = login()
+
+                val response = client.post("/api/auth/totp/recovery-codes/regenerate") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRegenerateRecoveryCodesRequest("hunter2", "123456"))
+                }
+                response.status shouldBe HttpStatusCode.BadRequest
+                response.bodyAsText() shouldContain "TOTP is not enabled"
+            }
+        }
+
+        test("regenerate recovery codes without JWT returns 401") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+
+                client.post("/api/auth/totp/recovery-codes/regenerate") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRegenerateRecoveryCodesRequest("hunter2", "123456"))
+                }.status shouldBe HttpStatusCode.Unauthorized
+            }
+        }
+
+        test("regenerate recovery codes with unreadable TOTP secret returns 500") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+
+                val (accessToken, _) = login()
+                userRepository.storeTotpSecret(userId, "not-valid-ciphertext")
+                userRepository.enableTotp(userId)
+
+                val response = client.post("/api/auth/totp/recovery-codes/regenerate") {
+                    bearerAuth(accessToken)
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpRegenerateRecoveryCodesRequest("hunter2", "123456"))
+                }
+                response.status shouldBe HttpStatusCode.InternalServerError
+                response.bodyAsText() shouldContain "Could not read TOTP secret"
             }
         }
 
@@ -1296,6 +1731,94 @@ class AuthRoutesTest :
 
                 client.get("/api/auth/me") { bearerAuth(accessToken) }
                     .body<MeResponse>().totpEnabled shouldBe true
+            }
+        }
+
+        test("successful non-TOTP login updates last_login_at") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                lastLoginAt(userId) shouldBe null
+
+                login()
+
+                lastLoginAt(userId) shouldNotBe null
+            }
+        }
+
+        test("password-only step and failed TOTP verification do not update last_login_at") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+
+                val (accessToken, _) = login()
+                val setup = client.setupTotp(accessToken)
+                clearLastLogin(userId)
+
+                val challenge = client.post("/api/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    setBody(LoginRequest("alice@example.com", "hunter2"))
+                }.body<LoginResponse>()
+                lastLoginAt(userId) shouldBe null
+
+                val wrong = client.post("/api/auth/totp-verify") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpVerifyRequest(challenge.tempToken!!, totpCode("Z".repeat(16))))
+                }
+                wrong.status shouldBe HttpStatusCode.Unauthorized
+                lastLoginAt(userId) shouldBe null
+
+                val verified = client.post("/api/auth/totp-verify") {
+                    contentType(ContentType.Application.Json)
+                    setBody(TotpVerifyRequest(challenge.tempToken!!, totpCode(setup.secret)))
+                }
+                verified.status shouldBe HttpStatusCode.OK
+                lastLoginAt(userId) shouldNotBe null
+            }
+        }
+
+        test("trusted device TOTP skip updates last_login_at") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                val userId = createUser()
+
+                val (accessToken, _) = login()
+                val setup = client.setupTotp(accessToken)
+                val fp = "last-login-device"
+                val userAgent = "TestAgent/1.0"
+
+                val challenge = client.post("/api/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    setBody(LoginRequest("alice@example.com", "hunter2", deviceFingerprint = fp))
+                }.body<LoginResponse>()
+
+                val verify = client.post("/api/auth/totp-verify") {
+                    contentType(ContentType.Application.Json)
+                    header(HttpHeaders.UserAgent, userAgent)
+                    setBody(TotpVerifyRequest(challenge.tempToken!!, totpCode(setup.secret), trustDevice = true, deviceFingerprint = fp))
+                }
+                verify.status shouldBe HttpStatusCode.OK
+                val deviceTrustCookie = verify.headers.getAll(HttpHeaders.SetCookie)
+                    ?.find { it.startsWith("device_trust=") }
+                    ?.split(";")
+                    ?.first()
+                    ?.removePrefix("device_trust=")
+                    ?.takeIf { it.isNotEmpty() }
+                deviceTrustCookie shouldNotBe null
+                clearLastLogin(userId)
+
+                val relogin = client.post("/api/auth/login") {
+                    contentType(ContentType.Application.Json)
+                    header(HttpHeaders.UserAgent, userAgent)
+                    cookie("device_trust", deviceTrustCookie!!)
+                    setBody(LoginRequest("alice@example.com", "hunter2", deviceFingerprint = fp))
+                }
+                relogin.status shouldBe HttpStatusCode.OK
+                relogin.body<LoginResponse>().requiresTotp shouldBe false
+                lastLoginAt(userId) shouldNotBe null
             }
         }
 

@@ -6,7 +6,11 @@ interface RecoveryCodeRepository {
 
     fun insert(userId: Uuid, codeHashes: List<String>)
 
-    fun consumeCode(userId: Uuid, codeHash: String): Boolean
+    /**
+     * Atomically marks the first matching unused code as used. Returns true only when exactly
+     * one row was updateable, so concurrent callers can never both consume the same code.
+     */
+    fun consumeCode(userId: Uuid, codeHashes: List<String>): Boolean
 
     fun countRemaining(userId: Uuid): Int
 

@@ -20,5 +20,9 @@ export const authHandlers = [
         HttpResponse.json({enabled: false, recovery_codes_remaining: 0})
     ),
 
+    http.post("/api/auth/totp/recovery-codes/regenerate", () =>
+        HttpResponse.json({recovery_codes: []})
+    ),
+
     http.post("/api/auth/logout", () => new HttpResponse(null, {status: 204})),
 ];

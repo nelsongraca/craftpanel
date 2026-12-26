@@ -22,19 +22,15 @@ class RecoveryCodeRepositoryImpl : RecoveryCodeRepository {
         }
     }
 
-    override fun consumeCode(userId: Uuid, codeHash: String): Boolean = transaction {
-        val rowId = RecoveryCodes.selectAll()
-            .where {
-                (RecoveryCodes.userId eq userId) and
-                    (RecoveryCodes.codeHash eq codeHash) and
-                    (RecoveryCodes.used eq false)
-            }
-            .firstOrNull()
-            ?.get(RecoveryCodes.id)
-            ?: return@transaction false
-
-        RecoveryCodes.update({ RecoveryCodes.id eq rowId }) { it[used] = true }
-        true
+    override fun consumeCode(userId: Uuid, codeHashes: List<String>): Boolean = transaction {
+        val hashes = codeHashes.distinct()
+        if (hashes.isEmpty()) return@transaction false
+        val updated = RecoveryCodes.update({
+            (RecoveryCodes.userId eq userId) and
+                (RecoveryCodes.codeHash inList hashes) and
+                (RecoveryCodes.used eq false)
+        }) { it[used] = true }
+        updated == 1
     }
 
     override fun countRemaining(userId: Uuid): Int = transaction {

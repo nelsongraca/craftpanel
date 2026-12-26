@@ -8,6 +8,7 @@ vi.mock('@/lib/generated', () => ({
     authTotpSetup: vi.fn(),
     authTotpEnable: vi.fn(),
     authTotpDisable: vi.fn(),
+    authTotpRegenerateRecoveryCodes: vi.fn(),
 }))
 
 const {changePasswordMock} = vi.hoisted(() => ({changePasswordMock: vi.fn()}))
@@ -104,9 +105,12 @@ describe('AccountPage', () => {
         })
 
         await user.click(screen.getByRole('button', {name: 'Set up TOTP'}))
+        await user.type(screen.getByPlaceholderText('Current password'), 'hunter2')
+        await user.click(screen.getByRole('button', {name: 'Continue'}))
 
         expect(await screen.findByAltText('TOTP QR code')).toBeInTheDocument()
         expect(screen.getByText('JBSWY3DPEHPK3PXP')).toBeInTheDocument()
+        expect(generated.authTotpSetup).toHaveBeenCalledWith({body: {password: 'hunter2'}})
 
         await user.type(screen.getByPlaceholderText('123456'), '123456')
         await user.click(screen.getByRole('button', {name: 'Enable TOTP'}))
@@ -137,11 +141,74 @@ describe('AccountPage', () => {
 
         await user.click(screen.getByRole('button', {name: 'Disable TOTP'}))
         await user.type(screen.getByPlaceholderText('123456'), '654321')
+        await user.type(screen.getByPlaceholderText('Current password'), 'hunter2')
         await user.click(screen.getByRole('button', {name: 'Disable 2FA'}))
 
         await waitFor(() => {
-            expect(generated.authTotpDisable).toHaveBeenCalledWith({body: {code: '654321'}})
+            expect(generated.authTotpDisable).toHaveBeenCalledWith({body: {code: '654321', password: 'hunter2'}})
             expect(screen.getByText('TOTP is disabled')).toBeInTheDocument()
+        })
+    })
+
+    it('regenerates recovery codes and refreshes the remaining count', async () => {
+        const user = setup(true)
+        let remaining = 3
+        const newCodes = Array.from({length: 10}, (_, i) => String(10000000 + i))
+        vi.mocked(generated.authTotpStatus).mockImplementation(() => Promise.resolve({
+            data: {enabled: true, recovery_codes_remaining: remaining},
+            error: undefined,
+        }) as never)
+        vi.mocked(generated.authTotpRegenerateRecoveryCodes).mockImplementation(() => {
+            remaining = 10
+            return Promise.resolve({data: {recovery_codes: newCodes}, error: undefined}) as never
+        })
+
+        render(<AccountPage/>)
+
+        await waitFor(() => {
+            expect(screen.getByRole('button', {name: 'Regenerate recovery codes'})).toBeInTheDocument()
+            expect(screen.getByText('3 recovery codes remaining')).toBeInTheDocument()
+        })
+
+        await user.click(screen.getByRole('button', {name: 'Regenerate recovery codes'}))
+        await user.type(screen.getByPlaceholderText('Current password'), 'hunter2')
+        await user.type(screen.getByPlaceholderText('123456'), '123456')
+        await user.click(screen.getByRole('button', {name: 'Regenerate codes'}))
+
+        await waitFor(() => {
+            expect(generated.authTotpRegenerateRecoveryCodes).toHaveBeenCalledWith({
+                body: {password: 'hunter2', code: '123456'},
+            })
+            expect(screen.getByLabelText('Recovery codes')).toHaveValue(newCodes.join('\n'))
+            expect(screen.getByText('10 recovery codes remaining')).toBeInTheDocument()
+        })
+    })
+
+    it('shows an error and keeps the form open when regenerating recovery codes fails', async () => {
+        const user = setup(true)
+        vi.mocked(generated.authTotpStatus).mockResolvedValue({
+            data: {enabled: true, recovery_codes_remaining: 3},
+            error: undefined,
+        } as never)
+        vi.mocked(generated.authTotpRegenerateRecoveryCodes).mockResolvedValue({
+            data: undefined,
+            error: {message: 'Invalid verification code'},
+        } as never)
+
+        render(<AccountPage/>)
+
+        await waitFor(() => {
+            expect(screen.getByRole('button', {name: 'Regenerate recovery codes'})).toBeInTheDocument()
+        })
+
+        await user.click(screen.getByRole('button', {name: 'Regenerate recovery codes'}))
+        await user.type(screen.getByPlaceholderText('Current password'), 'hunter2')
+        await user.type(screen.getByPlaceholderText('123456'), '000000')
+        await user.click(screen.getByRole('button', {name: 'Regenerate codes'}))
+
+        await waitFor(() => {
+            expect(screen.getByText('Invalid verification code')).toBeInTheDocument()
+            expect(screen.queryByLabelText('Recovery codes')).not.toBeInTheDocument()
         })
     })
 
@@ -155,11 +222,11 @@ describe('AccountPage', () => {
 
         render(<AccountPage/>)
 
-        const user = await fillPasswords('oldpass', 'newpass1', 'newpass1')
+        const user = await fillPasswords('oldpass', 'newpass123456', 'newpass123456')
         await user.click(screen.getByRole('button', {name: 'Change Password'}))
 
         await waitFor(() => {
-            expect(changePasswordMock).toHaveBeenCalledWith('oldpass', 'newpass1')
+            expect(changePasswordMock).toHaveBeenCalledWith('oldpass', 'newpass123456')
             expect(screen.getByText(/password has been changed/i)).toBeInTheDocument()
         })
     })
@@ -190,7 +257,7 @@ describe('AccountPage', () => {
 
         render(<AccountPage/>)
 
-        const user = await fillPasswords('wrong', 'newpass1', 'newpass1')
+        const user = await fillPasswords('wrong', 'newpass123456', 'newpass123456')
         await user.click(screen.getByRole('button', {name: 'Change Password'}))
 
         await waitFor(() => {

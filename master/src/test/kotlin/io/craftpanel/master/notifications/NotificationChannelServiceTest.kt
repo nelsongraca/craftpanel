@@ -1,6 +1,7 @@
 package io.craftpanel.master.notifications
 
 import io.craftpanel.master.TestDatabase
+import io.craftpanel.master.auth.NotificationChannelAccessResolver
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.crypto.SecretCipher
 import io.craftpanel.master.database.schema.GroupPermissions
@@ -58,7 +59,8 @@ class NotificationChannelServiceTest :
             nodeRepository = nodeRepository,
             cipher = cipher,
             router = ThresholdChannelRouter(thresholdChannelRepository, channelRepository, sender),
-            accessResolver = accessResolver
+            accessResolver = accessResolver,
+            channelAccessResolver = NotificationChannelAccessResolver(accessResolver)
         )
 
         beforeTest {
@@ -281,6 +283,25 @@ class NotificationChannelServiceTest :
             val viewer = createUser()
             assignGroup(viewer, "Viewer", "SERVER", server)
             shouldThrow<ForbiddenException> { service.listAttachable(viewer, ScopeType.SERVER, server) }
+        }
+
+        test("listAttachable omits channels the caller cannot manage") {
+            val network = createNetwork("net")
+            val node = createNode()
+            val serverA = createServer(node, network, "alpha")
+            val admin = createUser()
+            assignGroup(admin, "Server Admin")
+            service.create(admin, createRequest(name = "broad", scopes = listOf(scope(NotificationChannelScopeType.ALL_SERVERS))))
+            val own = service.create(admin, createRequest(name = "own", scopes = listOf(scope(NotificationChannelScopeType.SERVER, serverA))))
+
+            val partial = createUser()
+            assignCustomGroup(partial, listOf("server.alerts"))
+            assignCustomGroup(partial, listOf("server.notifications"), "SERVER", serverA)
+            val emptyAccess = createUser()
+            assignCustomGroup(emptyAccess, listOf("server.alerts"))
+
+            service.listAttachable(partial, ScopeType.SERVER, serverA).map { it.id } shouldContainExactlyInAnyOrder listOf(own.id)
+            service.listAttachable(emptyAccess, ScopeType.SERVER, serverA) shouldBe emptyList()
         }
 
         test("network scopes cover only servers in that network and disabled channels are excluded") {

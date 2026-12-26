@@ -8,12 +8,17 @@ import dev.samstevens.totp.time.SystemTimeProvider
 import io.craftpanel.master.crypto.SecretCipher
 import io.craftpanel.master.util.CryptoUtils
 import java.security.SecureRandom
-import java.util.*
+import java.util.Base64
+import java.util.HexFormat
+import java.util.Locale
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 class TotpService(private val cipher: SecretCipher) {
 
     private val secretGenerator = DefaultSecretGenerator(SECRET_BYTES)
     private val random = SecureRandom()
+    private val recoveryCodePepper: ByteArray = cipher.deriveHmacKey(RECOVERY_CODE_PEPPER_INFO)
 
     private val codeVerifier = DefaultCodeVerifier(DefaultCodeGenerator(), SystemTimeProvider()).apply {
         setAllowedTimePeriodDiscrepancy(1)
@@ -34,15 +39,29 @@ class TotpService(private val cipher: SecretCipher) {
         return "data:${generator.imageMimeType};base64," + Base64.getEncoder().encodeToString(image)
     }
 
-    fun validate(secret: String, code: String): Boolean =
-        code.length == DIGITS &&
-            code.all { it.isDigit() } &&
-            codeVerifier.isValidCode(secret, code)
+    fun validate(secret: String, code: String): Boolean = code.length == DIGITS &&
+        code.all { it.isDigit() } &&
+        codeVerifier.isValidCode(secret, code)
 
-    fun generateRecoveryCodes(count: Int = RECOVERY_CODE_COUNT): List<String> =
-        List(count) { "%08d".format(random.nextInt(RECOVERY_CODE_MAX)) }
+    fun generateRecoveryCodes(count: Int = RECOVERY_CODE_COUNT): List<String> {
+        require(count in 0..RECOVERY_CODE_MAX) { "Recovery code count must be between 0 and $RECOVERY_CODE_MAX" }
+        val codes = LinkedHashSet<String>()
+        while (codes.size < count) {
+            codes.add("%08d".format(Locale.ROOT, random.nextInt(RECOVERY_CODE_MAX)))
+        }
+        return codes.toList()
+    }
 
-    fun hashRecoveryCode(code: String): String = CryptoUtils.sha256Hex(code)
+    /** HMAC-SHA256 hex (64 chars) using a dedicated pepper derived from the cipher key. */
+    fun hashRecoveryCode(code: String): String {
+        val mac = Mac.getInstance(HMAC_ALGORITHM)
+        mac.init(SecretKeySpec(recoveryCodePepper, HMAC_ALGORITHM))
+        return HexFormat.of()
+            .formatHex(mac.doFinal(code.encodeToByteArray()))
+    }
+
+    /** Legacy unsalted SHA-256 hex, kept only to consume rows created before the pepper was added. */
+    fun hashLegacyRecoveryCode(code: String): String = CryptoUtils.sha256Hex(code)
 
     fun encryptSecret(plain: String): String = cipher.encrypt(plain)
 
@@ -56,5 +75,7 @@ class TotpService(private val cipher: SecretCipher) {
         private const val QR_SIZE = 220
         private const val RECOVERY_CODE_COUNT = 10
         private const val RECOVERY_CODE_MAX = 100_000_000
+        private const val RECOVERY_CODE_PEPPER_INFO = "craftpanel.recovery-code.pepper.v1"
+        private const val HMAC_ALGORITHM = "HmacSHA256"
     }
 }

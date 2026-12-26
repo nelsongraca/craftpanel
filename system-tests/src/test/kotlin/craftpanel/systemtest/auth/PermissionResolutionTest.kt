@@ -47,7 +47,7 @@ class PermissionResolutionTest : BaseSystemTest() {
                     CreateUserRequest(
                         username = "wild-server-${System.currentTimeMillis()}",
                         email = email,
-                        password = "pw"
+                        password = "password-1234"
                     )
                 )
                 api.createAssignment(
@@ -55,7 +55,7 @@ class PermissionResolutionTest : BaseSystemTest() {
                     CreateAssignmentRequest(groupId = group.id, scopeType = "GLOBAL")
                 )
                 try {
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         val servers = vApi.listServers()
                         servers.map { it.id } shouldContain serverId
 
@@ -81,7 +81,7 @@ class PermissionResolutionTest : BaseSystemTest() {
                     CreateUserRequest(
                         username = "wild-all-${System.currentTimeMillis()}",
                         email = email,
-                        password = "pw"
+                        password = "password-1234"
                     )
                 )
                 api.createAssignment(
@@ -89,7 +89,7 @@ class PermissionResolutionTest : BaseSystemTest() {
                     CreateAssignmentRequest(groupId = superAdminGroup.id, scopeType = "GLOBAL")
                 )
                 try {
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         vApi.listUsers()
                         vApi.listNodes()
                         vApi.getSystemSettings()
@@ -125,7 +125,7 @@ class PermissionResolutionTest : BaseSystemTest() {
                         CreateUserRequest(
                             username = "scope-union-${System.currentTimeMillis()}",
                             email = email,
-                            password = "pw"
+                            password = "password-1234"
                         )
                     )
                     api.createAssignment(
@@ -140,7 +140,7 @@ class PermissionResolutionTest : BaseSystemTest() {
                             scopeId = serverId
                         )
                     )
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         vApi.startServer(serverId)
                         helper.awaitStatus(serverId, ServerStatus.HEALTHY)
 
@@ -193,7 +193,7 @@ class PermissionResolutionTest : BaseSystemTest() {
                     CreateUserRequest(
                         username = "perm-move-${System.currentTimeMillis()}",
                         email = email,
-                        password = "pw"
+                        password = "password-1234"
                     )
                 )
                 api.createAssignment(
@@ -205,14 +205,14 @@ class PermissionResolutionTest : BaseSystemTest() {
                     )
                 )
                 try {
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         val serversInA = vApi.listServers()
                         serversInA.map { it.id } shouldContain movedServer.id
                     }
 
                     api.updateServer(movedServer.id, UpdateServerRequest(networkId = netB.id))
 
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         val serversAfterMove = vApi.listServers()
                         serversAfterMove.map { it.id } shouldNotContain movedServer.id
                     }
@@ -245,7 +245,7 @@ class PermissionResolutionTest : BaseSystemTest() {
                     CreateUserRequest(
                         username = "perm-dedup-${System.currentTimeMillis()}",
                         email = email,
-                        password = "pw"
+                        password = "password-1234"
                     )
                 )
                 api.createAssignment(
@@ -257,7 +257,7 @@ class PermissionResolutionTest : BaseSystemTest() {
                     CreateAssignmentRequest(groupId = groupB.id, scopeType = "GLOBAL")
                 )
                 try {
-                    withViewerApi(email, "pw") { vApi ->
+                    withViewerApi(email, "password-1234") { vApi ->
                         val server = vApi.getServer(serverId)
                         server.id shouldBe serverId
 

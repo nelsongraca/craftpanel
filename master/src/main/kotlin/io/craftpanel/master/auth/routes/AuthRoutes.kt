@@ -10,10 +10,12 @@ import io.github.smiley4.ktoropenapi.post
 import io.ktor.http.*
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.*
+import io.ktor.server.auth.jwt.JWTPrincipal
 import io.ktor.server.plugins.ratelimit.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.uuid.Uuid
@@ -48,10 +50,19 @@ data class TotpSetupResponse(val secret: String, @SerialName("qr_data_uri") val 
 data class TotpStatusResponse(val enabled: Boolean, @SerialName("recovery_codes_remaining") val recoveryCodesRemaining: Int)
 
 @Serializable
+data class TotpSetupRequest(val password: String)
+
+@Serializable
 data class TotpEnableRequest(val code: String)
 
 @Serializable
-data class TotpDisableRequest(val code: String)
+data class TotpDisableRequest(val code: String, val password: String)
+
+@Serializable
+data class TotpRegenerateRecoveryCodesRequest(val password: String, val code: String)
+
+@Serializable
+data class TotpRecoveryCodesResponse(@SerialName("recovery_codes") val recoveryCodes: List<String>)
 
 @Serializable
 data class WsTicketResponse(val ticket: String, @SerialName("expires_in") val expiresIn: Int)
@@ -246,8 +257,6 @@ fun Route.authRoutes(
                     return@post
                 }
 
-                userRepository.updateLastLogin(record.userId)
-
                 if (record.totpEnabled) {
                     val fingerprint = req.deviceFingerprint
                     val cookieToken = call.request.cookies["device_trust"]
@@ -256,6 +265,7 @@ fun Route.authRoutes(
                         trustedDeviceService.isValid(record.userId, cookieToken, fingerprint, userAgent)
 
                     if (skipTotp) {
+                        userRepository.updateLastLogin(record.userId)
                         call.respond(
                             call.issueSessionCookies(
                                 jwtManager = jwtManager,
@@ -284,6 +294,7 @@ fun Route.authRoutes(
                     return@post
                 }
 
+                userRepository.updateLastLogin(record.userId)
                 call.respond(
                     call.issueSessionCookies(
                         jwtManager = jwtManager,
@@ -410,8 +421,12 @@ fun Route.authRoutes(
                     return@post
                 }
 
-                val codeHash = totpService.hashRecoveryCode(req.code.trim())
-                if (!recoveryCodeRepository.consumeCode(userId, codeHash)) {
+                val code = req.code.trim()
+                val codeHashes = listOf(
+                    totpService.hashRecoveryCode(code),
+                    totpService.hashLegacyRecoveryCode(code)
+                )
+                if (!recoveryCodeRepository.consumeCode(userId, codeHashes)) {
                     call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Invalid recovery code"))
                     return@post
                 }
@@ -492,6 +507,9 @@ fun Route.authRoutes(
             }) {
                 val rawToken = call.request.cookies["refresh_token"]
                 if (rawToken != null) refreshTokenService.revoke(rawToken)
+                val userId = call.principal<JWTPrincipal>()?.payload?.subject
+                    ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+                if (userId != null) wsTicketService.revokeForUser(userId)
                 call.appendRefreshCookie(
                     rawToken = "",
                     secureCookies = secureCookies,
@@ -527,6 +545,7 @@ fun Route.authRoutes(
                 response {
                     code(HttpStatusCode.NoContent) { }
                     code(HttpStatusCode.BadRequest) { body<ErrorResponse>() }
+                    code(HttpStatusCode.UnprocessableEntity) { body<ErrorResponse>() }
                     code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
                 }
             }) {
@@ -549,6 +568,7 @@ fun Route.authRoutes(
                     }
                 }
 
+                PasswordPolicy.validateChange(req.newPassword, credentials.passwordHash)
                 val newHash = Argon2Hasher.hash(req.newPassword)
                 userRepository.updatePassword(userId, newHash)
                 userRepository.setMustChangePassword(userId, false)
@@ -607,8 +627,10 @@ fun Route.authRoutes(
             post("/totp/setup", {
                 operationId = "authTotpSetup"
                 summary = "Generate a new TOTP secret, QR code, and recovery codes (enabled after verification)"
+                request { body<TotpSetupRequest>() }
                 response {
                     code(HttpStatusCode.OK) { body<TotpSetupResponse>() }
+                    code(HttpStatusCode.BadRequest) { body<ErrorResponse>() }
                     code(HttpStatusCode.Conflict) { body<ErrorResponse>() }
                     code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
                 }
@@ -621,6 +643,19 @@ fun Route.authRoutes(
                     }
                 if (user.totpEnabled) {
                     call.respond(HttpStatusCode.Conflict, ErrorResponse("TOTP is already enabled"))
+                    return@post
+                }
+
+                val password = try {
+                    call.receive<TotpSetupRequest>().password
+                } catch (ex: CancellationException) {
+                    throw ex
+                } catch (_: Exception) {
+                    ""
+                }
+                val credentials = userRepository.findCredentials(user.email)
+                if (credentials == null || !Argon2Hasher.verify(password, credentials.passwordHash)) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Current password is incorrect"))
                     return@post
                 }
 
@@ -694,8 +729,21 @@ fun Route.authRoutes(
                 }
             }) {
                 val userId = call.authUserId()
-                if (userRepository.findById(userId) == null) {
+                val user = userRepository.findById(userId)
+                if (user == null) {
                     call.respond(HttpStatusCode.Unauthorized, ErrorResponse("User not found"))
+                    return@post
+                }
+                val req = try {
+                    call.receive<TotpDisableRequest>()
+                } catch (ex: CancellationException) {
+                    throw ex
+                } catch (_: Exception) {
+                    null
+                }
+                val credentials = userRepository.findCredentials(user.email)
+                if (req == null || credentials == null || !Argon2Hasher.verify(req.password, credentials.passwordHash)) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Current password is incorrect"))
                     return@post
                 }
                 val storedSecret = userRepository.findTotpSecret(userId)
@@ -709,7 +757,7 @@ fun Route.authRoutes(
                         return@post
                     }
 
-                val code = call.receive<TotpDisableRequest>().code.trim()
+                val code = req.code.trim()
                 if (!totpService.validate(secret, code)) {
                     call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid verification code"))
                     return@post
@@ -726,6 +774,56 @@ fun Route.authRoutes(
                 }
                 wsTicketService.revokeForUser(userId)
                 call.respond(HttpStatusCode.NoContent)
+            }
+
+            post("/totp/recovery-codes/regenerate", {
+                operationId = "authTotpRegenerateRecoveryCodes"
+                summary = "Regenerate TOTP recovery codes"
+                request { body<TotpRegenerateRecoveryCodesRequest>() }
+                response {
+                    code(HttpStatusCode.OK) { body<TotpRecoveryCodesResponse>() }
+                    code(HttpStatusCode.BadRequest) { body<ErrorResponse>() }
+                    code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
+                }
+            }) {
+                val userId = call.authUserId()
+                val user = userRepository.findById(userId)
+                    ?.takeIf { it.isActive }
+                    ?: run {
+                        call.respond(HttpStatusCode.Unauthorized, ErrorResponse("User not found"))
+                        return@post
+                    }
+                if (!user.totpEnabled) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("TOTP is not enabled"))
+                    return@post
+                }
+                val storedSecret = userRepository.findTotpSecret(userId)
+                    ?: run {
+                        call.respond(HttpStatusCode.BadRequest, ErrorResponse("TOTP is not enabled"))
+                        return@post
+                    }
+
+                val req = call.receive<TotpRegenerateRecoveryCodesRequest>()
+                val credentials = userRepository.findCredentials(user.email)
+                if (credentials == null || !Argon2Hasher.verify(req.password, credentials.passwordHash)) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Current password is incorrect"))
+                    return@post
+                }
+
+                val secret = runCatching { totpService.decryptSecret(storedSecret) }.getOrNull()
+                    ?: run {
+                        call.respond(HttpStatusCode.InternalServerError, ErrorResponse("Could not read TOTP secret"))
+                        return@post
+                    }
+                if (!totpService.validate(secret, req.code.trim())) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid verification code"))
+                    return@post
+                }
+
+                val recoveryCodes = totpService.generateRecoveryCodes()
+                recoveryCodeRepository.deleteAll(userId)
+                recoveryCodeRepository.insert(userId, recoveryCodes.map { totpService.hashRecoveryCode(it) })
+                call.respond(TotpRecoveryCodesResponse(recoveryCodes))
             }
 
             get("/me", {

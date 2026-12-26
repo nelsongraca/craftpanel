@@ -23,7 +23,7 @@ class AuthSecurityTest : BaseSystemTest() {
 
             should("allow login with new credentials after logout") {
                 val tempEmail = "authsec-${System.currentTimeMillis()}@test.com"
-                val tempPw = "test-pw"
+                val tempPw = "test-password-12"
                 api.createUser(CreateUserRequest(username = "authsec-${System.currentTimeMillis()}", email = tempEmail, password = tempPw))
                 try {
                     val loginResponse = api.authLogin(LoginRequest(tempEmail, tempPw))
@@ -66,7 +66,7 @@ class AuthSecurityTest : BaseSystemTest() {
 
             should("return 401 on refresh after user deactivation") {
                 val tempEmail = "authsec-deact-${System.currentTimeMillis()}@test.com"
-                val tempPw = "test-pw"
+                val tempPw = "test-password-12"
                 val userObj = api.createUser(
                     CreateUserRequest(
                         username = "authsec-deact-${System.currentTimeMillis()}",

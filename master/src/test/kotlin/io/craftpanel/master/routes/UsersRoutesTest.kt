@@ -148,7 +148,7 @@ class UsersRoutesTest :
                 val response = client.post("/api/users") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"username":"new","email":"new@x.com","password":"p"}""")
+                    setBody("""{"username":"new","email":"new@x.com","password":"valid-password-1"}""")
                 }
                 response.status shouldBe HttpStatusCode.Forbidden
             }
@@ -164,7 +164,7 @@ class UsersRoutesTest :
                 val body = client.post("/api/users") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"username":"newuser","email":"newuser@example.com","password":"secret"}""")
+                    setBody("""{"username":"newuser","email":"newuser@example.com","password":"valid-password-1"}""")
                 }
                     .body<JsonObject>()
 
@@ -184,7 +184,7 @@ class UsersRoutesTest :
                 val response = client.post("/api/users") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"username":"admin","email":"different@example.com","password":"p"}""")
+                    setBody("""{"username":"admin","email":"different@example.com","password":"valid-password-1"}""")
                 }
                 response.status shouldBe HttpStatusCode.Conflict
             }
@@ -199,7 +199,7 @@ class UsersRoutesTest :
                 val body = jsonClient().post("/api/users") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"username":"newuser","email":"newuser@example.com","password":"secret","force_password_change":true}""")
+                    setBody("""{"username":"newuser","email":"newuser@example.com","password":"valid-password-1","force_password_change":true}""")
                 }
                     .body<JsonObject>()
 
@@ -216,7 +216,7 @@ class UsersRoutesTest :
                 jsonClient().post("/api/users") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"username":"newuser","email":"newuser@example.com","password":"secret"}""")
+                    setBody("""{"username":"newuser","email":"newuser@example.com","password":"valid-password-1"}""")
                 }.status shouldBe HttpStatusCode.Created
 
                 val mustChange = transaction {
@@ -225,6 +225,31 @@ class UsersRoutesTest :
                         .first()[Users.mustChangePassword]
                 }
                 mustChange shouldBe false
+            }
+        }
+
+        test("createUser rejects passwords shorter than 12, longer than 256, or blank") {
+            testApplication {
+                testApp { _ -> configureUsersTest() }
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val client = jsonClient()
+                val invalidPasswords = listOf("short", "a".repeat(257), "   ")
+
+                invalidPasswords.forEachIndexed { index, password ->
+                    val response = client.post("/api/users") {
+                        bearerAuth(tokenFor(userId))
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"username":"invalid$index","email":"invalid$index@example.com","password":"$password"}""")
+                    }
+                    response.status shouldBe HttpStatusCode.UnprocessableEntity
+                }
+
+                val created = transaction {
+                    Users.selectAll()
+                        .count()
+                }
+                created shouldBe 1L
             }
         }
 
@@ -370,7 +395,7 @@ class UsersRoutesTest :
                 val response = client.put("/api/users/$targetId/password") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"password":"newpass123"}""")
+                    setBody("""{"password":"new-password-123"}""")
                 }
                 response.status shouldBe HttpStatusCode.Forbidden
             }
@@ -386,7 +411,7 @@ class UsersRoutesTest :
                 val response = client.put("/api/users/$targetId/password") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"password":"newpass123"}""")
+                    setBody("""{"password":"new-password-123"}""")
                 }
                 response.status shouldBe HttpStatusCode.NoContent
 
@@ -397,7 +422,34 @@ class UsersRoutesTest :
                         .first()[Users.passwordHash]
                 }
                 Argon2Hasher.verify("oldpass", hash) shouldBe false
-                Argon2Hasher.verify("newpass123", hash) shouldBe true
+                Argon2Hasher.verify("new-password-123", hash) shouldBe true
+            }
+        }
+
+        test("resetUserPassword rejects passwords shorter than 12, longer than 256, or blank") {
+            testApplication {
+                testApp { _ -> configureUsersTest() }
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val targetId = createUser(username = "target", email = "target@example.com", password = "oldpass")
+                val client = jsonClient()
+                val invalidPasswords = listOf("short", "a".repeat(257), "   ")
+
+                invalidPasswords.forEach { password ->
+                    val response = client.put("/api/users/$targetId/password") {
+                        bearerAuth(tokenFor(userId))
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"password":"$password"}""")
+                    }
+                    response.status shouldBe HttpStatusCode.UnprocessableEntity
+                }
+
+                val hash = transaction {
+                    Users.selectAll()
+                        .where { Users.id eq targetId }
+                        .first()[Users.passwordHash]
+                }
+                Argon2Hasher.verify("oldpass", hash) shouldBe true
             }
         }
 
@@ -410,7 +462,7 @@ class UsersRoutesTest :
                 val response = client.put("/api/users/${Uuid.random()}/password") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"password":"newpass123"}""")
+                    setBody("""{"password":"new-password-123"}""")
                 }
                 response.status shouldBe HttpStatusCode.NotFound
             }
@@ -425,7 +477,7 @@ class UsersRoutesTest :
                 val response = client.put("/api/users/$userId/password") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"password":"newpass123"}""")
+                    setBody("""{"password":"new-password-123"}""")
                 }
                 response.status shouldBe HttpStatusCode.Forbidden
             }
@@ -441,7 +493,7 @@ class UsersRoutesTest :
                 client.put("/api/users/$targetId/password") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"password":"newpass123"}""")
+                    setBody("""{"password":"new-password-123"}""")
                 }.status shouldBe HttpStatusCode.NoContent
 
                 val mustChange = transaction {
@@ -481,7 +533,7 @@ class UsersRoutesTest :
                 client.put("/api/users/$targetId/password") {
                     bearerAuth(tokenFor(adminId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"password":"newpass123","force_password_change":false}""")
+                    setBody("""{"password":"new-password-123","force_password_change":false}""")
                 }.status shouldBe HttpStatusCode.NoContent
 
                 client.get("/api/probe") { bearerAuth(targetAccessToken) }
@@ -579,7 +631,7 @@ class UsersRoutesTest :
                 val response = client.put("/api/users/$targetId/password") {
                     bearerAuth(tokenFor(userId))
                     contentType(ContentType.Application.Json)
-                    setBody("""{"password":"newpass123","force_password_change":false}""")
+                    setBody("""{"password":"new-password-123","force_password_change":false}""")
                 }
                 response.status shouldBe HttpStatusCode.NoContent
 

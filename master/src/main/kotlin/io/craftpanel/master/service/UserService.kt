@@ -2,6 +2,7 @@ package io.craftpanel.master.service
 
 import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.Argon2Hasher
+import io.craftpanel.master.auth.PasswordPolicy
 import io.craftpanel.master.auth.RefreshTokenService
 import io.craftpanel.master.auth.TrustedDeviceService
 import io.craftpanel.master.auth.WsTicketService
@@ -56,6 +57,7 @@ class UserService(
     )
 
     fun createUser(req: CreateUserRequest): UserResponse {
+        PasswordPolicy.validate(req.password)
         val hash = Argon2Hasher.hash(req.password)
         val byUsername = userRepository.findByUsername(req.username)
         val byEmail = userRepository.findByEmail(req.email)
@@ -123,6 +125,7 @@ class UserService(
 
     fun resetPassword(targetId: Uuid, req: ResetPasswordRequest) {
         userRepository.findById(targetId) ?: throw NotFoundException("User not found")
+        PasswordPolicy.validate(req.password)
         val hash = Argon2Hasher.hash(req.password)
         userRepository.updatePassword(targetId, hash)
         userRepository.setMustChangePassword(targetId, req.forcePasswordChange ?: true)

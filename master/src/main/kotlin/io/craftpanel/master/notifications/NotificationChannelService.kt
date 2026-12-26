@@ -2,6 +2,7 @@ package io.craftpanel.master.notifications
 
 import io.craftpanel.master.auth.AccessResolver
 import io.craftpanel.master.auth.ChannelAccess
+import io.craftpanel.master.auth.NotificationChannelAccessResolver
 import io.craftpanel.master.auth.Permission
 import io.craftpanel.master.auth.ScopeType
 import io.craftpanel.master.auth.alertAccess
@@ -100,6 +101,7 @@ class NotificationChannelService(
     private val cipher: SecretCipher,
     private val router: ThresholdChannelRouter,
     private val accessResolver: AccessResolver,
+    private val channelAccessResolver: NotificationChannelAccessResolver = NotificationChannelAccessResolver(accessResolver),
     private val providers: ChannelProviders = ChannelProviders()
 ) {
 
@@ -155,7 +157,9 @@ class NotificationChannelService(
             }
             null
         }
+        val channelAccess = channelAccessResolver.resolve(userId)
         return channelRepository.listEnabledAttachable(scopeType, scopeId, server?.networkId)
+            .filter { channelAccess.canManage(it.scopes) }
             .map { NotificationChannelAttachableResponse(it.id.toString(), it.type, it.name) }
     }
 

@@ -57,8 +57,8 @@ test("submits new password and redirects to dashboard", async ({page, network}) 
     await network.use(meChanged);
 
     const passwordInputs = page.locator('input[autocomplete="new-password"]');
-    await passwordInputs.nth(0).fill("newPass123");
-    await passwordInputs.nth(1).fill("newPass123");
+    await passwordInputs.nth(0).fill("newPass123456");
+    await passwordInputs.nth(1).fill("newPass123456");
     await page.getByRole("button", {name: "Change Password"}).click();
 
     // After successful password change, the user should be redirected to dashboard

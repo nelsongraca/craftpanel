@@ -3,6 +3,7 @@ package io.craftpanel.master.crypto
 import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -37,10 +38,46 @@ class SecretCipher(private val key: ByteArray) {
         return cipher.doFinal(ciphertext).decodeToString()
     }
 
+    /**
+     * Derives a dedicated 32-byte HMAC key from this cipher's key via HKDF-SHA256 using
+     * [info] as the domain-separation label. Subkeys derived with different labels are
+     * independent, so callers never reuse the raw AES-GCM key for another purpose.
+     */
+    fun deriveHmacKey(info: String): ByteArray {
+        val salt = ByteArray(HKDF_HASH_LEN)
+        val prk = hmacSha256(salt, key)
+        val infoBytes = info.encodeToByteArray()
+        val output = ByteArray(HKDF_HASH_LEN)
+        var previous = ByteArray(0)
+        var offset = 0
+        var counter = 1
+        while (offset < output.size) {
+            val mac = Mac.getInstance(HMAC_ALGORITHM)
+            mac.init(SecretKeySpec(prk, HMAC_ALGORITHM))
+            mac.update(previous)
+            mac.update(infoBytes)
+            mac.update(counter.toByte())
+            previous = mac.doFinal()
+            val copyLen = minOf(previous.size, output.size - offset)
+            System.arraycopy(previous, 0, output, offset, copyLen)
+            offset += copyLen
+            counter++
+        }
+        return output
+    }
+
+    private fun hmacSha256(hmacKey: ByteArray, data: ByteArray): ByteArray {
+        val mac = Mac.getInstance(HMAC_ALGORITHM)
+        mac.init(SecretKeySpec(hmacKey, HMAC_ALGORITHM))
+        return mac.doFinal(data)
+    }
+
     companion object {
         private const val CIPHER = "AES/GCM/NoPadding"
         private const val NONCE_LEN = 12
         private const val TAG_LEN_BITS = 128
         private const val TAG_LEN_MIN = 16
+        private const val HMAC_ALGORITHM = "HmacSHA256"
+        private const val HKDF_HASH_LEN = 32
     }
 }

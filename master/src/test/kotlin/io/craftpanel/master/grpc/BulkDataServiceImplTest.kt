@@ -2,12 +2,17 @@ package io.craftpanel.master.grpc
 
 import com.google.protobuf.ByteString
 import io.craftpanel.master.service.NodeRegistrationService
+import io.craftpanel.proto.BulkChunk
 import io.craftpanel.proto.bulkChunk
 import io.craftpanel.proto.bulkTransferInit
+import io.grpc.Status
+import io.grpc.StatusException
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
@@ -62,7 +67,7 @@ class BulkDataServiceImplTest :
             String(received[1]) shouldBe " world"
         }
 
-        test("streamToMaster with unknown transferId returns ack with success=true but no bytes delivered") {
+        test("streamToMaster with unknown transferId propagates NOT_FOUND") {
             val svc = service()
 
             val chunks = flow {
@@ -77,13 +82,12 @@ class BulkDataServiceImplTest :
             }
 
             runTest {
-                val ack = svc.streamToMaster(chunks)
-                // no pending download registered — ack still returns (error path)
-                ack.success shouldBe true
+                val ex = shouldThrow<StatusException> { svc.streamToMaster(chunks) }
+                ex.status.code shouldBe Status.NOT_FOUND.code
             }
         }
 
-        test("streamToMaster with invalid node key still returns ack") {
+        test("streamToMaster with invalid node key propagates UNAUTHENTICATED and cleans up pending download") {
             val svc = service(nodeKeyValid = false)
             val transferId = "dl-002"
             svc.registerDownload(transferId)
@@ -100,8 +104,32 @@ class BulkDataServiceImplTest :
             }
 
             runTest {
-                val ack = svc.streamToMaster(chunks)
-                ack.success shouldBe true // ack always returned; download channel closed with error
+                val ex = shouldThrow<StatusException> { svc.streamToMaster(chunks) }
+                ex.status.code shouldBe Status.UNAUTHENTICATED.code
+                svc.hasPendingDownload(transferId) shouldBe false
+            }
+        }
+
+        test("streamToMaster rethrows cancellation and cleans up pending download") {
+            val svc = service()
+            val transferId = "dl-cancel-stream"
+            svc.registerDownload(transferId)
+
+            val chunks = flow<BulkChunk> {
+                emit(
+                    bulkChunk {
+                        this.transferId = transferId
+                        nodeKey = "valid-key"
+                        data = ByteString.copyFromUtf8("partial")
+                        isLast = false
+                    }
+                )
+                throw CancellationException("cancelled")
+            }
+
+            runTest {
+                shouldThrow<CancellationException> { svc.streamToMaster(chunks) }
+                svc.hasPendingDownload(transferId) shouldBe false
             }
         }
 
@@ -202,11 +230,11 @@ class BulkDataServiceImplTest :
             }
 
             runTest {
-                val ex = io.kotest.assertions.throwables.shouldThrow<io.grpc.StatusException> {
+                val ex = shouldThrow<StatusException> {
                     svc.receiveFromMaster(init)
                         .toList()
                 }
-                ex.status.code shouldBe io.grpc.Status.UNAUTHENTICATED.code
+                ex.status.code shouldBe Status.UNAUTHENTICATED.code
             }
         }
 
@@ -218,11 +246,11 @@ class BulkDataServiceImplTest :
             }
 
             runTest {
-                val ex = io.kotest.assertions.throwables.shouldThrow<io.grpc.StatusException> {
+                val ex = shouldThrow<StatusException> {
                     svc.receiveFromMaster(init)
                         .toList()
                 }
-                ex.status.code shouldBe io.grpc.Status.NOT_FOUND.code
+                ex.status.code shouldBe Status.NOT_FOUND.code
             }
         }
     })

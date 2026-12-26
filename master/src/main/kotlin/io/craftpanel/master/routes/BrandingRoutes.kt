@@ -9,6 +9,9 @@ import io.ktor.server.routing.*
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+private const val CONTENT_SECURITY_POLICY = "Content-Security-Policy"
+private const val LOGO_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
 @Serializable
 data class PublicConfigResponse(
     @SerialName("app_name") val appName: String,
@@ -45,6 +48,7 @@ fun Route.brandingRoutes(systemService: SystemService, brandingService: Branding
         val (bytes, contentType) = brandingService.getLogoData()
         call.response.header(HttpHeaders.CacheControl, "public, max-age=3600")
         call.response.header(HttpHeaders.ETag, "\"${brandingService.getLogoHash()}\"")
+        call.response.header(CONTENT_SECURITY_POLICY, LOGO_CONTENT_SECURITY_POLICY)
         call.respondBytes(bytes, ContentType.parse(contentType))
     }
 
@@ -58,6 +62,7 @@ fun Route.brandingRoutes(systemService: SystemService, brandingService: Branding
         val (bytes, _) = brandingService.getLogoData()
         call.response.header(HttpHeaders.CacheControl, "public, max-age=3600")
         call.response.header(HttpHeaders.ETag, "\"${brandingService.getLogoHash()}\"")
+        call.response.header(CONTENT_SECURITY_POLICY, LOGO_CONTENT_SECURITY_POLICY)
         call.respondBytes(bytes, ContentType.Image.SVG)
     }
 

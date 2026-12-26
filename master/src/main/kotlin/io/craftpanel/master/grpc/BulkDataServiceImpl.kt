@@ -5,6 +5,7 @@ import io.craftpanel.master.service.NodeRegistrationService
 import io.craftpanel.proto.*
 import io.grpc.Status
 import io.grpc.StatusException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -57,6 +58,9 @@ class BulkDataServiceImpl(private val nodeRegistrationService: NodeRegistrationS
             ?.close()
     }
 
+    /** Test seam: whether a download channel is still registered for [transferId]. */
+    internal fun hasPendingDownload(transferId: String): Boolean = pendingDownloads.containsKey(transferId)
+
     /**
      * Register a pending upload before sending UploadFilesCommand to the agent.
      * The caller pumps frames into the returned bounded channel and closes it when done.
@@ -87,7 +91,7 @@ class BulkDataServiceImpl(private val nodeRegistrationService: NodeRegistrationS
         var sizeBytes = 0L
         var downloadChannel: Channel<ByteArray>? = null
 
-        runCatching {
+        try {
             requests.collect { chunk ->
                 if (transferId.isEmpty()) {
                     transferId = chunk.transferId
@@ -120,9 +124,15 @@ class BulkDataServiceImpl(private val nodeRegistrationService: NodeRegistrationS
                     log.info("BulkData: download transfer {} complete, {} bytes", transferId, sizeBytes)
                 }
             }
-        }.onFailure { ex ->
-            downloadChannel?.close(ex)
-            pendingDownloads.remove(transferId)
+        } catch (ex: StatusException) {
+            cleanupDownload(transferId, downloadChannel, ex)
+            log.error("BulkData: download transfer {} error", transferId, ex)
+            throw ex
+        } catch (ex: CancellationException) {
+            cleanupDownload(transferId, downloadChannel, ex)
+            throw ex
+        } catch (ex: Exception) {
+            cleanupDownload(transferId, downloadChannel, ex)
             log.error("BulkData: download transfer {} error", transferId, ex)
         }
 
@@ -130,6 +140,12 @@ class BulkDataServiceImpl(private val nodeRegistrationService: NodeRegistrationS
             success = true
             this.sizeBytes = sizeBytes
         }
+    }
+
+    private fun cleanupDownload(transferId: String, channel: Channel<ByteArray>?, cause: Throwable) {
+        val pending = pendingDownloads.remove(transferId)
+        channel?.close(cause)
+        if (pending != null && pending !== channel) pending.close(cause)
     }
 
     // ── gRPC: master → agent (file upload from user perspective) ─────────────
