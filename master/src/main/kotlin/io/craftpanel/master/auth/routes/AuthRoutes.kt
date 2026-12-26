@@ -528,11 +528,17 @@ fun Route.authRoutes(
                 }
             }) {
                 val userId = call.authUserIdAllowPasswordChange()
+                // Prefer the current access token's session family so API clients without a
+                // refresh cookie still keep their current session while others are revoked.
+                val currentFamilyId = call.principal<JWTPrincipal>()?.payload?.getClaim("sid")
+                    ?.takeIf { !it.isMissing && !it.isNull }
+                    ?.asString()
+                    ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
                 val currentRefreshToken = call.request.cookies["refresh_token"]
-                if (currentRefreshToken != null) {
-                    refreshTokenService.revokeAllExceptCurrent(userId, currentRefreshToken)
-                } else {
-                    refreshTokenService.revokeAll(userId)
+                when {
+                    currentFamilyId != null -> refreshTokenService.revokeAllExceptFamily(userId, currentFamilyId)
+                    currentRefreshToken != null -> refreshTokenService.revokeAllExceptCurrent(userId, currentRefreshToken)
+                    else -> refreshTokenService.revokeAll(userId)
                 }
                 wsTicketService.revokeForUser(userId)
                 call.respond(HttpStatusCode.NoContent)

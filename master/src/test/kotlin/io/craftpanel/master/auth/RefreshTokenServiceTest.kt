@@ -150,6 +150,17 @@ class RefreshTokenServiceTest :
             rows.single { !it.revoked }.familyId.shouldNotBeNull()
         }
 
+        test("revokeAllExceptFamily keeps only the current session family active") {
+            val userId = createUser()
+            val current = service.issue(userId)
+            val other = service.issue(userId)
+
+            service.revokeAllExceptFamily(userId, current.familyId)
+
+            service.rotate(current.rawToken).shouldNotBeNull()
+            service.rotate(other.rawToken).shouldBeNull()
+        }
+
         test("legacy revoked token without a family falls back to revoking all user tokens") {
             val userId = createUser()
             val legacyRaw = service.issue(userId).rawToken

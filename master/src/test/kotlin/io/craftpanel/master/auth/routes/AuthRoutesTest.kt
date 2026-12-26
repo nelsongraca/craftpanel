@@ -466,7 +466,7 @@ class AuthRoutesTest :
         // logout-all
         // -------------------------------------------------------------------------
 
-        test("logout-all revokes all refresh tokens when no cookie present") {
+        test("logout-all keeps the current access token's session family when no cookie is present") {
             testApplication {
                 application { configureTest() }
                 val client = jsonClient()
@@ -477,8 +477,11 @@ class AuthRoutesTest :
                 client.post("/api/auth/logout-all") { bearerAuth(accessToken) }
                     .status shouldBe HttpStatusCode.NoContent
 
+                // API clients without a refresh cookie still keep the current session.
+                client.get("/api/auth/me") { bearerAuth(accessToken) }
+                    .status shouldBe HttpStatusCode.OK
                 client.post("/api/auth/refresh") { cookie("refresh_token", refreshToken) }
-                    .status shouldBe HttpStatusCode.Unauthorized
+                    .status shouldBe HttpStatusCode.OK
             }
         }
 
@@ -844,6 +847,25 @@ class AuthRoutesTest :
                     bearerAuth(accessToken1)
                     cookie("refresh_token", refreshToken1)
                 }.status shouldBe HttpStatusCode.NoContent
+
+                client.get("/api/auth/me") { bearerAuth(accessToken2) }
+                    .status shouldBe HttpStatusCode.Unauthorized
+                client.get("/api/auth/me") { bearerAuth(accessToken1) }
+                    .status shouldBe HttpStatusCode.OK
+            }
+        }
+
+        test("logout-all without a cookie still invalidates other sessions via the sid claim") {
+            testApplication {
+                application { configureTest() }
+                val client = jsonClient()
+                createUser()
+
+                val (accessToken1, _) = login()
+                val (accessToken2, _) = login()
+
+                client.post("/api/auth/logout-all") { bearerAuth(accessToken1) }
+                    .status shouldBe HttpStatusCode.NoContent
 
                 client.get("/api/auth/me") { bearerAuth(accessToken2) }
                     .status shouldBe HttpStatusCode.Unauthorized

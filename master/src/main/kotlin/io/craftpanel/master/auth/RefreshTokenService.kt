@@ -11,7 +11,9 @@ import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
@@ -148,6 +150,21 @@ class RefreshTokenService(private val userRepository: UserRepository, private va
                 (RefreshTokens.userId eq userId) and
                     (RefreshTokens.tokenHash neq currentHash) and
                     (RefreshTokens.revoked eq false)
+            }) {
+                it[RefreshTokens.revoked] = true
+                it[RefreshTokens.revokedAt] = revokedAt
+            }
+        }
+    }
+
+    /** Revokes every active session of [userId] except tokens belonging to [familyId]. */
+    fun revokeAllExceptFamily(userId: Uuid, familyId: Uuid) {
+        val revokedAt = now().toLocalDateTime(TimeZone.UTC)
+        transaction {
+            RefreshTokens.update({
+                (RefreshTokens.userId eq userId) and
+                    (RefreshTokens.revoked eq false) and
+                    (RefreshTokens.familyId.isNull() or (RefreshTokens.familyId neq familyId))
             }) {
                 it[RefreshTokens.revoked] = true
                 it[RefreshTokens.revokedAt] = revokedAt
