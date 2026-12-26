@@ -59,6 +59,12 @@ private object SecurityHeaderNames {
     const val CONTENT_SECURITY_POLICY = "Content-Security-Policy"
 }
 
+/** Real client address for logging/rate limiting, honouring XFF only from trusted proxy CIDRs. */
+private fun ApplicationCall.resolvedClientIp(resolver: ClientIpResolver): String = resolver.resolve(
+    request.origin.remoteHost,
+    request.headers.getAll(HttpHeaders.XForwardedFor).orEmpty()
+)
+
 fun main(args: Array<String>): Unit = EngineMain.main(args)
 
 fun Application.module() {
@@ -112,6 +118,8 @@ fun Application.module() {
 
     install(WebSockets)
 
+    val clientIpResolver = ClientIpResolver(appConfig.auth.trustedProxyCidrs)
+
     install(CallLogging) {
         logger = LoggerFactory.getLogger("io.craftpanel.master.http")
         level = Level.DEBUG
@@ -122,7 +130,7 @@ fun Application.module() {
             val authState = if (call.request.headers[HttpHeaders.Authorization] != null) "present" else "absent"
             val failures = call.authentication.allFailures.joinToString { it.toString() }
             val extra = if (status == HttpStatusCode.Unauthorized) " | auth=$authState failures=[$failures]" else ""
-            "$method $path -> $status$extra"
+            "$method $path -> $status client=${call.resolvedClientIp(clientIpResolver)}$extra"
         }
     }
 
@@ -158,35 +166,18 @@ fun Application.module() {
         }
     }
 
-    val clientIpResolver = ClientIpResolver(appConfig.auth.trustedProxyCidrs)
-
     install(RateLimit) {
         register(RateLimitName("auth-login")) {
             rateLimiter { _, _ -> SettingsRateLimiter(limitProvider = { settingsProvider.current().rateLimitLoginPerMinute }) }
-            requestKey { call ->
-                clientIpResolver.resolve(
-                    call.request.origin.remoteHost,
-                    call.request.headers.getAll(HttpHeaders.XForwardedFor).orEmpty()
-                )
-            }
+            requestKey { call -> call.resolvedClientIp(clientIpResolver) }
         }
         register(RateLimitName("auth-refresh")) {
             rateLimiter { _, _ -> SettingsRateLimiter(limitProvider = { settingsProvider.current().rateLimitRefreshPerMinute }) }
-            requestKey { call ->
-                clientIpResolver.resolve(
-                    call.request.origin.remoteHost,
-                    call.request.headers.getAll(HttpHeaders.XForwardedFor).orEmpty()
-                )
-            }
+            requestKey { call -> call.resolvedClientIp(clientIpResolver) }
         }
         register(RateLimitName("auth-totp-verify")) {
             rateLimiter { _, _ -> SettingsRateLimiter(limitProvider = { settingsProvider.current().rateLimitTotpVerifyPerMinute }) }
-            requestKey { call ->
-                clientIpResolver.resolve(
-                    call.request.origin.remoteHost,
-                    call.request.headers.getAll(HttpHeaders.XForwardedFor).orEmpty()
-                )
-            }
+            requestKey { call -> call.resolvedClientIp(clientIpResolver) }
         }
     }
 
@@ -197,10 +188,11 @@ fun Application.module() {
 
         fun logClientError(call: ApplicationCall, status: HttpStatusCode, ex: Throwable) {
             httpLog.debug(
-                "{} {} -> {}: {}",
+                "{} {} -> {} client={}: {}",
                 call.request.httpMethod.value,
                 call.request.path(),
                 status.value,
+                call.resolvedClientIp(clientIpResolver),
                 ex.message
             )
         }
@@ -227,9 +219,10 @@ fun Application.module() {
         }
         exception<BadGatewayException> { call, ex ->
             httpLog.warn(
-                "{} {} -> 502: {}",
+                "{} {} -> 502 client={}: {}",
                 call.request.httpMethod.value,
                 call.request.path(),
+                call.resolvedClientIp(clientIpResolver),
                 ex.message,
                 ex
             )
@@ -247,9 +240,10 @@ fun Application.module() {
             // Coroutine cancellation is control flow, not a server error — let it propagate.
             if (ex is CancellationException) throw ex
             httpLog.error(
-                "{} {} -> 500: unhandled {}",
+                "{} {} -> 500 client={}: unhandled {}",
                 call.request.httpMethod.value,
                 call.request.path(),
+                call.resolvedClientIp(clientIpResolver),
                 ex::class.simpleName,
                 ex
             )
