@@ -38,8 +38,14 @@ val appModule = module {
     single<MigrationRepository> { MigrationRepositoryImpl() }
     single<ServerCloneRepository> { ServerCloneRepositoryImpl() }
     single<PortRepository> { PortRepositoryImpl() }
-    single { PortAllocator(nodeRepository = get(), portRepository = get()) }
-    single<ServerExtraPortRepository> { ServerExtraPortRepositoryImpl(get()) }
+    single {
+        PortAllocator(
+            nodeRepository = get(),
+            portRepository = get(),
+            reservedPorts = { nodeId -> get<TraefikStatusStore>().reservedPorts(nodeId) }
+        )
+    }
+    single<ServerExtraPortRepository> { ServerExtraPortRepositoryImpl(get(), { nodeId -> get<TraefikStatusStore>().reservedPorts(nodeId) }) }
     single<BackupRepository> { BackupRepositoryImpl() }
     single<ProxyBackendRepository> { ProxyBackendRepositoryImpl() }
     single<ContainerMetricsRepository> { ContainerMetricsRepositoryImpl() }
@@ -96,6 +102,8 @@ val appModule = module {
     single { NodeMetricsHandler(get(), get()) }
     single { RouterStatusStore() }
     single { RouterStatusHandler(get()) }
+    single { TraefikStatusStore() }
+    single { TraefikStatusHandler(get()) }
     single { ContainerMetricsHandler(get()) }
     single { ServerStatusHandler(get()) }
     single { PlayerUpdateHandler(get()) }
@@ -120,6 +128,7 @@ val appModule = module {
             migrationHandler = get(),
             dataOpResponseHandler = get(),
             routerStatusHandler = get(),
+            traefikStatusHandler = get(),
             agentRuntimeSettingsService = get()
         )
     }
@@ -247,7 +256,7 @@ val appModule = module {
         )
     }
     single { BrandingService(settingsProvider = get()) }
-    single { NodeService(gateway = get<AgentGateway>(), nodeRepository = get(), serverRepository = get(), nodeRegistrationService = get(), routerStatusStore = get()) }
+    single { NodeService(gateway = get<AgentGateway>(), nodeRepository = get(), serverRepository = get(), nodeRegistrationService = get(), routerStatusStore = get(), traefikStatusStore = get()) }
     single {
         val endpoint = get<AppConfig>().docker.endpoint
         val dockerClient = if (endpoint.isNotEmpty()) MasterDockerClient.create(endpoint) else null
@@ -346,7 +355,8 @@ val appModule = module {
             specSync = get(),
             modRepository = get(),
             proxyBackendRepository = get(),
-            cloneDataService = get()
+            cloneDataService = get(),
+            extraPortRepository = get()
         )
     }
     single {

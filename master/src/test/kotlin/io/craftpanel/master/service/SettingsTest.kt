@@ -24,6 +24,7 @@ class SettingsTest :
             settings.imageProxy shouldBe "itzg/mc-proxy"
             settings.imagePicolimbo shouldBe "ghcr.io/quozul/picolimbo"
             settings.imageMcRouter shouldBe "itzg/mc-router:latest"
+            settings.imageTraefik shouldBe "traefik:v3"
             settings.imageRefreshIntervalSeconds shouldBe 86_400
             settings.consoleTailLines shouldBe 200
             settings.dnsDomainSuffix shouldBe null
@@ -38,9 +39,10 @@ class SettingsTest :
                     entry("image_minecraft", "itzg/custom"),
                     entry("image_picolimbo", "ghcr.io/custom/limbo"),
                     entry("image_mc_router", "registry.local/mc-router:2"),
+                    entry("image_traefik", "registry.local/traefik:3"),
                     entry("image_refresh_interval_seconds", "0"),
                     entry("dns_domain_suffix", "example.com"),
-                    entry("dns_zone_id", "zone-1"),
+                    entry("dns_zone_id", "zone-1")
                 )
             )
 
@@ -49,6 +51,7 @@ class SettingsTest :
             settings.imageMinecraft shouldBe "itzg/custom"
             settings.imagePicolimbo shouldBe "ghcr.io/custom/limbo"
             settings.imageMcRouter shouldBe "registry.local/mc-router:2"
+            settings.imageTraefik shouldBe "registry.local/traefik:3"
             settings.imageRefreshIntervalSeconds shouldBe 0
             settings.dnsDomainSuffix shouldBe "example.com"
             settings.dnsZoneId shouldBe "zone-1"
@@ -60,7 +63,7 @@ class SettingsTest :
                     entry("app_name", "   "),
                     entry("app_logo", ""),
                     entry("dns_domain_suffix", " "),
-                    entry("dns_zone_id", ""),
+                    entry("dns_zone_id", "")
                 )
             )
 
@@ -74,7 +77,7 @@ class SettingsTest :
             val settings = Settings.from(
                 listOf(
                     entry("metric_retention_days", "not-a-number"),
-                    entry("restart_window_seconds", "soon"),
+                    entry("restart_window_seconds", "soon")
                 )
             )
 

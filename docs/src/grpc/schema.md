@@ -103,6 +103,10 @@ The first `AgentMessage` on every `Control` stream after connect must be a `Node
 | Field | Type | Description |
 |---|---|---|
 | `router_running` | bool | `true` when the agent's mc-router container is up |
+| `router_update_available` | bool | `true` when a newer same-tag mc-router image awaits explicit recreate |
+| `traefik_running` | bool | `true` when the managed Traefik container is up |
+| `traefik_update_available` | bool | `true` when a newer same-tag Traefik image awaits explicit recreate |
+| `traefik_http_port` | int32 | Host TCP port bound by the managed Traefik signalling entrypoint |
 | `swarm_active` | bool | `true` when agent's Docker daemon is joined to a Swarm |
 
 Master uses `router_running` to derive the node's initial `health`:
@@ -126,7 +130,7 @@ Container run states:
 
 ## Container lifecycle
 
-Game server and rsync containers are created with `restart_policy = no` — the master owns restart-on-crash decisions. The agent reports container state via `NodeStateSnapshot` on reconnect, and the master reissues start commands if needed. Only the mc-router container uses `restart_policy = unless-stopped`.
+Game server and rsync containers are created with `restart_policy = no` — the master owns restart-on-crash decisions. The agent reports container state via `NodeStateSnapshot` on reconnect, and the master reissues start commands if needed. Only the mc-router and managed Traefik containers use `restart_policy = unless-stopped`.
 
 ### `StartContainerCommand` — network field
 
@@ -140,6 +144,8 @@ The agent uses this value directly — it does not re-derive the network name. I
 ### `StartContainerCommand` — port protocol field
 
 `StartContainerCommand` also carries `container_protocol` (`TCP`, `UDP`, or `BOTH`), mirrored from the server's `container_protocol` column (default `TCP`). The agent uses it to bind the host-port mapping with `ExposedPort.udp()` / `.tcp()`; `BOTH` binds the same host port on both transports. For `UDP`-only servers the mc-router labels (`mc-router.host` / `.port` / `.network`) are omitted — mc-router routes TCP traffic only. `BOTH` servers keep the labels, since their TCP half is routable. `TCP` servers are unaffected.
+
+`StartContainerCommand.bedrock_signalling_port` carries the container-internal NetherNet HTTP signalling port (0 = Bedrock routing disabled). When non-zero and `public_hostname` is non-empty, the agent adds plain-HTTP Traefik Docker-provider labels (`traefik.enable`, a `Host(...) || Host(...)` rule on the `bedrock` entrypoint, and the backend service port) for the managed node Traefik instance.
 
 ### Graceful stop
 

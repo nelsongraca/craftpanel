@@ -11,7 +11,9 @@ class NetworkManager(
     private val docker: DockerClient,
     private val mcRouterContainerName: String,
     private val mcRouterEnabled: Boolean = true,
-    containerPrefix: String = ContainerNames.DEFAULT_PREFIX
+    containerPrefix: String = ContainerNames.DEFAULT_PREFIX,
+    private val traefikContainerName: String = "",
+    private val traefikEnabled: Boolean = false
 ) {
 
     private val log = LoggerFactory.getLogger(NetworkManager::class.java)
@@ -34,6 +36,34 @@ class NetworkManager(
                 log.warn("Failed to create network $networkName: ${e.message}")
             }
         }
+    }
+
+    /** Attaches the managed Traefik container to a server network after it is created. */
+    fun attachTraefikToNetwork(networkName: String) {
+        if (!traefikEnabled) return
+        val traefikId = getTraefikId() ?: run {
+            log.warn("traefik not found — cannot attach to $networkName")
+            return
+        }
+        findNetwork(networkName) ?: return
+        docker.connectIfAbsent(networkName, traefikId)
+    }
+
+    /** Achieves Traefik attachment to every managed server network on this host. */
+    fun reconcileTraefikAttachments() {
+        if (!traefikEnabled) return
+        val traefikId = getTraefikId() ?: run {
+            log.warn("traefik not found — cannot reconcile server network attachments")
+            return
+        }
+        val attached = runCatching {
+            docker.inspectContainerCmd(traefikContainerName)
+                .exec().networkSettings?.networks?.keys.orEmpty()
+        }.getOrDefault(emptySet())
+        val missing = listManagedNetworks().filter { it !in attached }
+        if (missing.isEmpty()) return
+        missing.forEach { docker.connectIfAbsent(it, traefikId) }
+        log.info("Attached traefik to ${missing.size} server network(s): $missing")
     }
 
     /** Attaches mc-router to the network after container creation (container already joined via withNetworkMode). */
@@ -78,9 +108,10 @@ class NetworkManager(
         val net = findNetwork(networkName) ?: return
         val remainingContainers = net.containers.orEmpty()
             .keys
-            .filter { id -> id != removingContainerId && id != getMcRouterId() }
+            .filter { id -> id != removingContainerId && id != getMcRouterId() && id != getTraefikId() }
         if (remainingContainers.isEmpty()) {
             detachMcRouter(networkName)
+            detachTraefik(networkName)
             if (net.driver == "overlay") {
                 log.info("Left overlay network $networkName in place (master-owned) — last local server removed")
                 return
@@ -105,6 +136,18 @@ class NetworkManager(
         }.onFailure { log.warn("Failed to detach mc-router from $networkName: ${it.message}") }
     }
 
+    private fun detachTraefik(networkName: String) {
+        if (!traefikEnabled) return
+        val traefikId = getTraefikId() ?: return
+        runCatching {
+            docker.disconnectFromNetworkCmd()
+                .withNetworkId(networkName)
+                .withContainerId(traefikId)
+                .exec()
+            log.info("Detached traefik from $networkName")
+        }.onFailure { log.warn("Failed to detach traefik from $networkName: ${it.message}") }
+    }
+
     private fun findNetwork(networkName: String): Network? = runCatching {
         docker.listNetworksCmd()
             .withNameFilter(networkName)
@@ -121,6 +164,11 @@ class NetworkManager(
 
     private fun getMcRouterId(): String? = runCatching {
         docker.inspectContainerCmd(mcRouterContainerName)
+            .exec().id
+    }.getOrNull()
+
+    private fun getTraefikId(): String? = runCatching {
+        docker.inspectContainerCmd(traefikContainerName)
             .exec().id
     }.getOrNull()
 }

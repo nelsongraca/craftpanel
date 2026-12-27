@@ -40,7 +40,14 @@ data class AgentConfig(
     val publicIpOverride: String = "",
     // Max age (hours) a locally-cached image may be before a fresh pull is attempted.
     // Prod default 24h; tests set a very large value so local-only images are never re-pulled.
-    val pullMaxImageAgeHours: Long = 24
+    val pullMaxImageAgeHours: Long = 24,
+    // Managed Traefik container for NetherNet HTTP signalling (one per host, like mc-router).
+    val traefikImage: String = "traefik:v3",
+    val traefikUpdateOnStart: Boolean = true,
+    val traefikContainerName: String = "",
+    val traefikEnabled: Boolean = true,
+    val traefikLogLevel: String = "warn",
+    val traefikHttpPort: Int = 19132
 ) {
 
     val tlsEnabled: Boolean get() = tlsCertPath.isNotBlank()
@@ -110,7 +117,20 @@ data class AgentConfig(
                 publicIpOverride = System.getenv("NODE_PUBLIC_IP") ?: "",
                 pullMaxImageAgeHours = System.getenv("PULL_MAX_IMAGE_AGE_HOURS")
                     ?.toLongOrNull()
-                    ?.coerceAtLeast(0) ?: 24
+                    ?.coerceAtLeast(0) ?: 24,
+                traefikImage = System.getenv("TRAEFIK_IMAGE") ?: "traefik:v3",
+                traefikUpdateOnStart = System.getenv("TRAEFIK_UPDATE_ON_START")
+                    ?.lowercase() != "false",
+                traefikContainerName = System.getenv("TRAEFIK_CONTAINER_NAME") ?: "",
+                traefikEnabled = System.getenv("TRAEFIK_ENABLED")
+                    ?.lowercase() != "false",
+                traefikLogLevel = System.getenv("TRAEFIK_LOG_LEVEL")
+                    ?.trim()
+                    ?.ifBlank { null }
+                    ?.lowercase() ?: "warn",
+                traefikHttpPort = System.getenv("TRAEFIK_HTTP_PORT")
+                    ?.toIntOrNull()
+                    ?.takeIf { it in 1..65535 } ?: 19132
             )
         }
     }

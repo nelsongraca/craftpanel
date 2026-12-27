@@ -17,6 +17,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
 import kotlin.uuid.Uuid
 
 class ServerExtraPortsRoutesTest :
@@ -143,6 +144,85 @@ class ServerExtraPortsRoutesTest :
                 body.containerPort shouldBe 19132
                 body.protocol shouldBe "UDP"
                 body.hostPort shouldNotBe 0
+            }
+        }
+
+        test("POST extra port rejects TCP on an enabled Bedrock signalling port") {
+            testApplication {
+                testApp { _ -> configurePortsTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val token = tokenFor(userId)
+                val nodeId = createNode()
+                val serverId = createServer(nodeId)
+                transaction {
+                    Servers.update({ Servers.id eq serverId }) {
+                        it[bedrockEnabled] = true
+                        it[bedrockSignallingPort] = 19132
+                    }
+                }
+
+                val response = client.post("/api/servers/$serverId/ports") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(CreateServerExtraPortRequest(name = "Geyser", containerPort = 19132, protocol = "TCP"))
+                }
+
+                response.status shouldBe HttpStatusCode.UnprocessableEntity
+            }
+        }
+
+        test("POST extra port allows UDP on the Bedrock signalling port") {
+            testApplication {
+                testApp { _ -> configurePortsTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val token = tokenFor(userId)
+                val nodeId = createNode()
+                val serverId = createServer(nodeId)
+                transaction {
+                    Servers.update({ Servers.id eq serverId }) {
+                        it[bedrockEnabled] = true
+                        it[bedrockSignallingPort] = 19132
+                    }
+                }
+
+                val response = client.post("/api/servers/$serverId/ports") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(CreateServerExtraPortRequest(name = "Geyser", containerPort = 19132, protocol = "UDP"))
+                }
+
+                response.status shouldBe HttpStatusCode.Created
+            }
+        }
+
+        test("POST extra port rejects host port 19132 reserved by Traefik") {
+            testApplication {
+                testApp { _ -> configurePortsTest() }
+                val client = jsonClient()
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val token = tokenFor(userId)
+                val nodeId = createNode()
+                val serverId = createServer(nodeId)
+
+                val response = client.post("/api/servers/$serverId/ports") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        CreateServerExtraPortRequest(
+                            name = "Clash",
+                            containerPort = 19132,
+                            hostPort = 19132,
+                            protocol = "UDP"
+                        )
+                    )
+                }
+
+                response.status shouldBe HttpStatusCode.Conflict
             }
         }
 

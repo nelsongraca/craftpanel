@@ -4,7 +4,7 @@ import {useCallback, useEffect, useState} from "react";
 import {useParams, useRouter} from "next/navigation";
 import Link from "next/link";
 import {Ban, Check, ChevronRight, KeyRound, Power, RefreshCw, Trash2, X} from "lucide-react";
-import {getNode, listServers, recreateNodeRouter} from "@/lib/generated/sdk.gen";
+import {getNode, listServers, recreateNodeRouter, recreateNodeTraefik} from "@/lib/generated/sdk.gen";
 import {useAuth} from "@/lib/auth-context";
 import {hasPermission} from "@/lib/permissions";
 import {useWs} from "@/lib/ws-context";
@@ -191,6 +191,7 @@ export default function NodeDetailPage() {
     // Modals
     const [tokenKey, setTokenKey] = useState<string | null>(null);
     const [routerConfirmOpen, setRouterConfirmOpen] = useState(false);
+    const [traefikConfirmOpen, setTraefikConfirmOpen] = useState(false);
 
     const fetchNode = useCallback(async () => {
         const {data, response} = await getNode({path: {id}});
@@ -206,6 +207,12 @@ export default function NodeDetailPage() {
 
     const recreateRouter = useCallback(async () => {
         const {error: apiError} = await recreateNodeRouter({path: {id}});
+        if (apiError) throw new Error(apiError.message ?? "Failed to send recreate command");
+        void fetchNode();
+    }, [id, fetchNode]);
+
+    const recreateTraefik = useCallback(async () => {
+        const {error: apiError} = await recreateNodeTraefik({path: {id}});
         if (apiError) throw new Error(apiError.message ?? "Failed to send recreate command");
         void fetchNode();
     }, [id, fetchNode]);
@@ -308,6 +315,10 @@ export default function NodeDetailPage() {
                             {nodeStatusLabel(node.status, node.health)}
                         </Badge>
                         {node.router_update_available && <Badge variant="warning">Router update available</Badge>}
+                        {node.traefik_update_available && <Badge variant="warning">Traefik update available</Badge>}
+                        {node.traefik_running === false && node.status === "ACTIVE" && (
+                            <Badge variant="destructive">Traefik down</Badge>
+                        )}
                     </div>
 
                     {canManage && (
@@ -318,6 +329,15 @@ export default function NodeDetailPage() {
                                     label="Recreate proxy"
                                     loading={false}
                                     onClick={() => setRouterConfirmOpen(true)}
+                                    variant="amber"
+                                />
+                            )}
+                            {node.traefik_update_available && (
+                                <HeaderActionButton
+                                    icon={<RefreshCw size={12} strokeWidth={2.5} />}
+                                    label="Recreate Traefik"
+                                    loading={false}
+                                    onClick={() => setTraefikConfirmOpen(true)}
                                     variant="amber"
                                 />
                             )}
@@ -443,6 +463,15 @@ export default function NodeDetailPage() {
                 confirmLabel="Recreate now"
                 destructive
                 onConfirm={recreateRouter}
+            />
+            <ConfirmDialog
+                open={traefikConfirmOpen}
+                onOpenChange={setTraefikConfirmOpen}
+                title="Recreate Traefik?"
+                description="Players connecting to Bedrock/NetherNet servers through this node's Traefik signalling proxy will be briefly unable to establish new sessions while it is recreated. Apply this during a planned downtime window."
+                confirmLabel="Recreate now"
+                destructive
+                onConfirm={recreateTraefik}
             />
             {nodeActionsDialog}
             {serverActionsDialog}

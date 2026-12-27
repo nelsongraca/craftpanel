@@ -54,6 +54,11 @@ object Servers : UuidTable("servers") {
     // Container-internal listen protocol: TCP | UDP | BOTH (BOTH binds the same host port on both).
     val containerProtocol = varchar("container_protocol", 4).default("TCP")
 
+    // NetherNet signalling routed through the node's managed Traefik (HTTP Host routing on the
+    // shared hostnames). The port is container-internal TCP and is never published on the host.
+    val bedrockEnabled = bool("bedrock_enabled").default(false)
+    val bedrockSignallingPort = integer("bedrock_signalling_port").nullable()
+
     // Passed through to itzg as DISABLE_HEALTHCHECK=true / FORCE_REDOWNLOAD=true.
     val disableHealthcheck = bool("disable_healthcheck").default(false)
     val forceRedownload = bool("force_redownload").default(false)

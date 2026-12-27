@@ -2,6 +2,7 @@ package io.craftpanel.agent.grpc
 
 import io.craftpanel.agent.docker.ContainerManager
 import io.craftpanel.agent.docker.RouterSupervisor
+import io.craftpanel.agent.docker.TraefikSupervisor
 import io.craftpanel.agent.grpc.handlers.nowTimestamp
 import io.craftpanel.proto.AgentMessage
 import io.craftpanel.proto.ControlServiceGrpcKt
@@ -27,7 +28,8 @@ class ControlStreamHandler(
     private val routerSupervisor: RouterSupervisor,
     private val dispatcher: CommandDispatcher,
     private val out: AgentOutbound,
-    private val nodeKey: String
+    private val nodeKey: String,
+    private val traefikSupervisor: TraefikSupervisor? = null
 ) {
 
     private val log = LoggerFactory.getLogger(ControlStreamHandler::class.java)
@@ -79,6 +81,9 @@ class ControlStreamHandler(
             recordedAt = nowTimestamp()
             routerRunning = routerSupervisor.isRunning
             routerUpdateAvailable = routerSupervisor.updateAvailable
+            traefikRunning = traefikSupervisor?.isRunning ?: false
+            traefikUpdateAvailable = traefikSupervisor?.updateAvailable ?: false
+            traefikHttpPort = traefikSupervisor?.httpPort ?: 0
             swarmActive = containerManager.isSwarmActive()
         }
     }

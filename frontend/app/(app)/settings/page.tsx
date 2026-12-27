@@ -26,6 +26,7 @@ type FormState = {
     image_proxy: string;
     image_picolimbo: string;
     image_mc_router: string;
+    image_traefik: string;
     console_tail_lines: string;
     dns_domain_suffix: string;
     dns_zone_id: string;
@@ -55,6 +56,7 @@ function toForm(s: Settings): FormState {
         image_proxy: s.image_proxy,
         image_picolimbo: s.image_picolimbo,
         image_mc_router: s.image_mc_router,
+        image_traefik: s.image_traefik,
         console_tail_lines: String(s.console_tail_lines),
         dns_domain_suffix: s.dns_domain_suffix ?? "",
         dns_zone_id: s.dns_zone_id ?? "",
@@ -148,6 +150,7 @@ export default function SettingsPage() {
             image_proxy: form.image_proxy || undefined,
             image_picolimbo: form.image_picolimbo || undefined,
             image_mc_router: form.image_mc_router || undefined,
+            image_traefik: form.image_traefik || undefined,
             console_tail_lines: parseInt(form.console_tail_lines, 10) || undefined,
             dns_domain_suffix: form.dns_domain_suffix,
             dns_zone_id: form.dns_zone_id,
@@ -353,8 +356,8 @@ export default function SettingsPage() {
                                     required
                                 />
                                 <p className="mt-1 text-xs text-text-muted">
-                                    Consecutive crash restarts allowed before the server is marked crash-looped. Set to 0 to
-                                    disable automatic crash restarts. Pushed to agents live.
+                                    Consecutive crash restarts allowed before the server is marked crash-looped. Set to
+                                    0 to disable automatic crash restarts. Pushed to agents live.
                                 </p>
                             </Field>
                             <Field label="Restart Window (seconds)">
@@ -366,8 +369,8 @@ export default function SettingsPage() {
                                     required
                                 />
                                 <p className="mt-1 text-xs text-text-muted">
-                                    How long a container must stay up to clear its crash history — a run this long is not a
-                                    crash loop. Pushed to agents live.
+                                    How long a container must stay up to clear its crash history — a run this long is
+                                    not a crash loop. Pushed to agents live.
                                 </p>
                             </Field>
                         </section>
@@ -479,7 +482,8 @@ export default function SettingsPage() {
                                 Container Images
                             </h2>
                             <p className="-mt-2 text-xs text-text-muted">
-                                Image overrides take effect on master restart.
+                                Server image overrides take effect on master restart. mc-router and Traefik images are
+                                pushed to agents live.
                             </p>
                             <Field label="Minecraft image">
                                 <TextField
@@ -521,6 +525,21 @@ export default function SettingsPage() {
                                     node page&apos;s &quot;Recreate proxy&quot; action after planning downtime.
                                 </p>
                             </Field>
+                            <Field label="Traefik image">
+                                <TextField
+                                    type="text"
+                                    placeholder="traefik:v3"
+                                    value={form.image_traefik}
+                                    onChange={(e) => set("image_traefik", e.target.value)}
+                                    required
+                                />
+                                <p className="mt-1 text-xs text-text-muted">
+                                    Applied live to agents. Used for the per-node Traefik container that routes
+                                    NetherNet/Geyser signalling over HTTP. A healthy container is never restarted
+                                    automatically — use the node page&apos;s &quot;Recreate Traefik&quot; action after
+                                    planning downtime.
+                                </p>
+                            </Field>
                             <Field label="Image refresh interval (seconds)">
                                 <TextField
                                     type="number"
@@ -560,8 +579,8 @@ export default function SettingsPage() {
                                 />
                                 <p className="mt-1 text-xs text-text-muted">
                                     How often a running server&apos;s data directory is re-measured. Set to 0 to disable
-                                    sampling for running servers. Each measurement is a metadata walk — cheap for a world,
-                                    noticeable on a tree with hundreds of thousands of files.
+                                    sampling for running servers. Each measurement is a metadata walk — cheap for a
+                                    world, noticeable on a tree with hundreds of thousands of files.
                                 </p>
                             </Field>
                             <Field label="Stopped server interval (seconds)">
@@ -575,8 +594,8 @@ export default function SettingsPage() {
                                 />
                                 <p className="mt-1 text-xs text-text-muted">
                                     How often a stopped server&apos;s data directory is re-measured. Stopped data only
-                                    moves through uploads, edits and backups, so this is usually much longer. Set to 0 to
-                                    disable sampling for stopped servers.
+                                    moves through uploads, edits and backups, so this is usually much longer. Set to 0
+                                    to disable sampling for stopped servers.
                                 </p>
                             </Field>
                         </section>

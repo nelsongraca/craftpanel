@@ -44,6 +44,24 @@ start) the agent:
 The image is pulled whenever the container is created or recreated. `MCROUTER_UPDATE_ON_START=false` skips the pull unless the image is absent locally — useful when the image is pinned to a specific
 digest or when image pulls are restricted. See [Agent Configuration](../nodes/index.md#agent-configuration) for the full list of env vars.
 
+## Traefik (NetherNet signalling)
+
+NetherNet replaced RakNet for Bedrock clients: joining now starts with an HTTP(S) **signalling** request over TCP, followed by WebRTC gameplay over UDP. CraftPanel manages one
+[Traefik](https://traefik.io/) container per node to reverse-proxy that signalling layer.
+
+- The agent provisions `craftpanel-traefik` (override via `TRAEFIK_CONTAINER_NAME`) alongside mc-router, attached to the infra network and every server network.
+- Traefik listens on plain HTTP `TRAEFIK_HTTP_PORT` (default `19132`). It uses the Docker provider (`craftpanel.managed=true`) to discover per-server routers.
+- A server with **Enable Bedrock** and a **NetherNet signalling port** gets Traefik labels generated from its existing mc-router hostname list (`managed + custom hostnames`). Requests with
+  a matching `Host` header are proxied to the server's container-internal signalling TCP port.
+- Only hostname connections can be routed. Traefik does not proxy gameplay UDP; expose Geyser's WebRTC UDP port as a normal extra port and let the user configure Geyser's advertised address.
+- No TLS is configured in v1: signalling is plain HTTP and Minecraft shows its "trust on first use" prompt. The Java mc-router stays on TCP `25565`; Traefik's public port is reserved from the
+  extra-port allocator.
+- Geyser remains user-configured for v1: select the NetherNet transport, set HTTP signalling on the configured container port, and expose only gameplay UDP.
+
+Lifecycle mirrors mc-router: the image is set by `image_traefik` (default `traefik:v3`), pre-pulled on `image_refresh_interval_seconds`, never auto-restarted on same-tag updates, and recreated at a
+planned downtime via the node page's **Recreate Traefik** action. Traefik drift (image reference, entrypoint/port, Docker-provider args, log level, docker.sock group) triggers a recreate. A server
+start blocks on Traefik readiness only when that server carries a Bedrock route.
+
 ## Docker Networks
 
 ### The `craftpanel` infra network

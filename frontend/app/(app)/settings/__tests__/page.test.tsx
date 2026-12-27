@@ -49,6 +49,7 @@ const defaultSettings = {
         image_proxy: "itzg/mc-proxy",
         image_picolimbo: "ghcr.io/quozul/picolimbo",
         image_mc_router: "itzg/mc-router:latest",
+        image_traefik: "traefik:v3",
         console_tail_lines: 200,
         dns_domain_suffix: "mc.example.com",
         dns_zone_id: "023e105f4ecef8ad9ca31a8482d7aca9",
@@ -301,6 +302,26 @@ describe("SettingsPage", () => {
 
         await waitFor(() => {
             expect(refreshBrandingConfig).toHaveBeenCalled();
+        });
+    });
+
+    it("submits the Traefik image override", async () => {
+        vi.mocked(updateSystemSettings).mockResolvedValue({error: undefined} as never);
+        await renderWith();
+
+        const traefikInput = screen.getByDisplayValue("traefik:v3");
+        await userEvent.setup().clear(traefikInput);
+        await userEvent.setup().type(traefikInput, "traefik:v3.5");
+        await userEvent.setup().click(screen.getByText("Save Settings"));
+
+        await waitFor(() => {
+            expect(updateSystemSettings).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    body: expect.objectContaining({
+                        image_traefik: "traefik:v3.5",
+                    }),
+                }),
+            );
         });
     });
 });

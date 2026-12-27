@@ -46,18 +46,27 @@ class AgentOutbound(private val realtime: Channel<AgentMessage>, private val tel
         )
     }
 
+    /** Managed traefik liveness / update-available / listening port signal. */
+    fun tryTraefikStatus(running: Boolean, updateAvailable: Boolean, httpPort: Int) {
+        val id = nodeId
+        realtime.trySend(
+            agentMessage {
+                this.nodeId = id
+                traefikStatus = traefikStatusUpdate {
+                    this.running = running
+                    this.updateAvailable = updateAvailable
+                    this.httpPort = httpPort
+                }
+            }
+        )
+    }
+
     /**
      * The one status-reporting seam: runs [block], emits [success] when it returns (or nothing when
      * [success] is null), and emits UNHEALTHY when it throws. Best-effort — statuses go out via
      * [tryServerStatus], so a saturated realtime lane drops them rather than blocking the caller.
      */
-    suspend fun withStatus(
-        serverId: String,
-        success: ServerStatusUpdate.ServerStatus?,
-        log: Logger,
-        context: String,
-        block: suspend () -> Unit
-    ) {
+    suspend fun withStatus(serverId: String, success: ServerStatusUpdate.ServerStatus?, log: Logger, context: String, block: suspend () -> Unit) {
         runCatching { block() }
             .onSuccess { if (success != null && serverId.isNotEmpty()) tryServerStatus(serverId, success) }
             .onFailure { e ->

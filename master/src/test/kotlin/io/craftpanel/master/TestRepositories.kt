@@ -10,7 +10,7 @@ class TestRepositories {
     val modRepository = ModRepositoryImpl()
     val migrationRepository = MigrationRepositoryImpl()
     val portRepository = PortRepositoryImpl()
-    val extraPortRepository = ServerExtraPortRepositoryImpl(PortAllocator(NodeRepositoryImpl(), portRepository))
+    val extraPortRepository = ServerExtraPortRepositoryImpl(PortAllocator(NodeRepositoryImpl(), portRepository), { setOf(19132) })
     val backupRepository = BackupRepositoryImpl()
     val proxyBackendRepository = ProxyBackendRepositoryImpl()
     val containerMetricsRepository = ContainerMetricsRepositoryImpl()

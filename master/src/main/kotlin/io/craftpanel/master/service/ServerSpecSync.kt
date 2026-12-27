@@ -155,6 +155,7 @@ class ServerSpecSync(
             dataContainerPath = images.dataContainerPath(server.serverType)
             internalListenPort = server.containerListenPort ?: images.internalListenPort(server.serverType)
             containerProtocol = server.containerProtocol
+            bedrockSignallingPort = if (server.bedrockEnabled) server.bedrockSignallingPort ?: 0 else 0
             serverName = server.name
             dataDirName = server.dataDirName ?: ""
             extraPorts.addAll(extraPortPb)

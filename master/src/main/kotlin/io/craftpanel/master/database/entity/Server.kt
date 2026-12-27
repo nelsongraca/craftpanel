@@ -39,6 +39,8 @@ class Server(id: EntityID<Uuid>) : UuidEntity(id) {
     var customServerJar by Servers.customServerJar
     var containerListenPort by Servers.containerListenPort
     var containerProtocol by Servers.containerProtocol
+    var bedrockEnabled by Servers.bedrockEnabled
+    var bedrockSignallingPort by Servers.bedrockSignallingPort
     var disableHealthcheck by Servers.disableHealthcheck
     var forceRedownload by Servers.forceRedownload
     var jvmMetricsEnabled by Servers.jvmMetricsEnabled
@@ -105,6 +107,8 @@ class Server(id: EntityID<Uuid>) : UuidEntity(id) {
         customServerJar = customServerJar,
         containerListenPort = containerListenPort,
         containerProtocol = containerProtocol,
+        bedrockEnabled = bedrockEnabled,
+        bedrockSignallingPort = bedrockSignallingPort,
         disableHealthcheck = disableHealthcheck,
         forceRedownload = forceRedownload,
         jvmMetricsEnabled = jvmMetricsEnabled,

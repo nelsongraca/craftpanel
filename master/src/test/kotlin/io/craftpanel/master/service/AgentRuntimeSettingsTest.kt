@@ -254,5 +254,6 @@ class AgentRuntimeSettingsTest :
             val response = runBlocking { service.registerNode(request) }
             response.runtimeSettings.metricsPollIntervalSeconds shouldBe 5
             response.runtimeSettings.restartBudget.maxAttempts shouldBe 5
+            response.runtimeSettings.traefikImage shouldBe "traefik:v3"
         }
     })

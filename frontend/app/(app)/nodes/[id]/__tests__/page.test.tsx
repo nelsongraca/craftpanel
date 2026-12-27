@@ -19,6 +19,7 @@ vi.mock("@/lib/generated/sdk.gen", () => ({
     decommissionNode: vi.fn(),
     updateNode: vi.fn(),
     recreateNodeRouter: vi.fn(),
+    recreateNodeTraefik: vi.fn(),
     startServer: vi.fn(),
     stopServer: vi.fn(),
     restartServer: vi.fn(),
@@ -66,6 +67,7 @@ import {
     trustNode,
     rotateNodeToken,
     recreateNodeRouter,
+    recreateNodeTraefik,
 } from "@/lib/generated/sdk.gen";
 import {useAuth} from "@/lib/auth-context";
 import {HealthProvider} from "@/lib/hooks/useHealth";
@@ -825,6 +827,35 @@ describe("NodeDetailPage", () => {
 
             await waitFor(() => {
                 expect(recreateNodeRouter).toHaveBeenCalledWith({path: {id: "n1"}});
+            });
+        });
+    });
+
+    describe("managed Traefik", () => {
+        it("shows update available and recreate action", async () => {
+            await renderDetail({traefik_running: true, traefik_update_available: true}, [], MANAGE);
+
+            expect(screen.getByText("Traefik update available")).toBeTruthy();
+            expect(screen.getByRole("button", {name: "Recreate Traefik"})).toBeTruthy();
+        });
+
+        it("shows a down badge when Traefik is not running", async () => {
+            await renderDetail({traefik_running: false}, [], MANAGE);
+
+            expect(screen.getByText("Traefik down")).toBeTruthy();
+        });
+
+        it("recreates Traefik after confirming the downtime warning", async () => {
+            vi.mocked(recreateNodeTraefik).mockResolvedValue({} as never);
+            await renderDetail({traefik_running: true, traefik_update_available: true}, [], MANAGE);
+
+            const user = userEvent.setup();
+            await user.click(screen.getByRole("button", {name: "Recreate Traefik"}));
+            expect(await screen.findByText("Recreate Traefik?")).toBeTruthy();
+            await user.click(screen.getByRole("button", {name: "Recreate now"}));
+
+            await waitFor(() => {
+                expect(recreateNodeTraefik).toHaveBeenCalledWith({path: {id: "n1"}});
             });
         });
     });

@@ -23,6 +23,8 @@ data class ServerExportData(
     @SerialName("custom_server_jar") val customServerJar: String? = null,
     @SerialName("container_listen_port") val containerListenPort: Int? = null,
     @SerialName("container_protocol") val containerProtocol: String? = "TCP",
+    @SerialName("bedrock_enabled") val bedrockEnabled: Boolean? = false,
+    @SerialName("bedrock_signalling_port") val bedrockSignallingPort: Int? = null,
     @SerialName("disable_healthcheck") val disableHealthcheck: Boolean? = false,
     @SerialName("force_redownload") val forceRedownload: Boolean? = false,
     @SerialName("jvm_metrics_enabled") val jvmMetricsEnabled: Boolean? = true,

@@ -40,6 +40,7 @@ data class PatchSettingsRequest(
     @SerialName("image_proxy") val imageProxy: String? = null,
     @SerialName("image_picolimbo") val imagePicolimbo: String? = null,
     @SerialName("image_mc_router") val imageMcRouter: String? = null,
+    @SerialName("image_traefik") val imageTraefik: String? = null,
     @SerialName("console_tail_lines") val consoleTailLines: Int? = null,
     @SerialName("dns_domain_suffix") val dnsDomainSuffix: String? = null,
     @SerialName("dns_zone_id") val dnsZoneId: String? = null,
@@ -115,6 +116,9 @@ class SystemService(
         }
         if (req.imageMcRouter != null && req.imageMcRouter.isBlank()) {
             throw UnprocessableException("image_mc_router must not be blank")
+        }
+        if (req.imageTraefik != null && req.imageTraefik.isBlank()) {
+            throw UnprocessableException("image_traefik must not be blank")
         }
         if (req.consoleTailLines != null && req.consoleTailLines !in 1..5000) {
             throw UnprocessableException("console_tail_lines must be between 1 and 5000")
@@ -192,6 +196,7 @@ class SystemService(
             if (req.imageProxy != null) put("image_proxy", req.imageProxy)
             if (req.imagePicolimbo != null) put("image_picolimbo", req.imagePicolimbo)
             if (req.imageMcRouter != null) put("image_mc_router", req.imageMcRouter)
+            if (req.imageTraefik != null) put("image_traefik", req.imageTraefik)
             if (req.consoleTailLines != null) put("console_tail_lines", req.consoleTailLines.toString())
             if (req.dnsDomainSuffix != null) put("dns_domain_suffix", req.dnsDomainSuffix)
             if (req.dnsZoneId != null) put("dns_zone_id", req.dnsZoneId)
@@ -257,6 +262,7 @@ class SystemService(
             "jvm_metrics_poll_interval_seconds",
             "image_refresh_interval_seconds",
             "image_mc_router",
+            "image_traefik",
             "disk_usage_running_interval_seconds",
             "disk_usage_stopped_interval_seconds"
         )

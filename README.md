@@ -27,10 +27,11 @@ Browser
   ▼
 Master Backend  (Kotlin + Ktor, PostgreSQL)
   │  gRPC over TLS
-  ├──▶ Node Agent 1  ──▶  Docker  ──▶  [mc-router] [server] [server] [proxy]
-  └──▶ Node Agent 2  ──▶  Docker  ──▶  [mc-router] [server] [server]
+  ├──▶ Node Agent 1  ──▶  Docker  ──▶  [mc-router] [traefik] [server] [server] [proxy]
+  └──▶ Node Agent 2  ──▶  Docker  ──▶  [mc-router] [traefik] [server] [server]
 
-Players ──▶ mc-router (port 25565, per node) ──▶ containers
+Java players ──▶ mc-router (port 25565, per node) ──▶ containers
+Bedrock signalling ──▶ managed Traefik (HTTP port 19132, per node) ──▶ Geyser containers
 ```
 
 - **Master** — central backend; REST API, WebSocket broker, gRPC server, JWT auth, PostgreSQL
@@ -59,7 +60,7 @@ Game traffic never passes through master. Agents initiate outbound gRPC connecti
 | Backend        | Kotlin 2.3, Ktor 3.4, PostgreSQL, Exposed ORM 1.2                     |
 | Auth           | JWT (HS256, 15 min) + HttpOnly refresh tokens                         |
 | Agent ↔ Master | gRPC 1.75 over TLS, bidirectional streaming                           |
-| Containers     | Docker via `itzg/minecraft-server`, `itzg/mc-proxy`, `itzg/mc-router` |
+| Containers     | Docker via `itzg/minecraft-server`, `itzg/mc-proxy`, `itzg/mc-router`, `traefik` |
 | Build          | Gradle (no Makefile, no multi-stage Dockerfiles)                      |
 
 ## Project Structure

@@ -67,6 +67,14 @@ fun Route.serverExtraPortsRoutes(serverRepository: ServerRepository, extraPortRe
                 if (req.containerPort <= 0 || req.containerPort > 65535) throw UnprocessableException("Invalid container port")
                 val protocol = PortProtocols.normalize(req.protocol ?: PortProtocols.TCP)
                     ?: throw UnprocessableException("Invalid protocol: ${req.protocol}")
+                if (server.bedrockEnabled && server.bedrockSignallingPort == req.containerPort &&
+                    PortProtocols.hasTcp(protocol)
+                ) {
+                    throw UnprocessableException(
+                        "Container port ${req.containerPort} is reserved for NetherNet signalling through Traefik; " +
+                            "expose only the gameplay UDP port."
+                    )
+                }
 
                 val created = specSync.reconcile(authorized.serverId) {
                     extraPortRepository.createExtraPort(

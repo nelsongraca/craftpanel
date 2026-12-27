@@ -13,6 +13,7 @@ import io.craftpanel.master.service.repo.ModRepository
 import io.craftpanel.master.service.repo.NetworkRepository
 import io.craftpanel.master.service.repo.NodeRepository
 import io.craftpanel.master.service.repo.ProxyBackendRepository
+import io.craftpanel.master.service.repo.ServerExtraPortRepository
 import io.craftpanel.master.service.repo.ServerRepository
 import io.craftpanel.master.service.repo.ServerView
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
@@ -32,7 +33,8 @@ class ServerService(
     private val specSync: ServerSpecSync,
     private val modRepository: ModRepository,
     private val proxyBackendRepository: ProxyBackendRepository,
-    private val cloneDataService: CloneDataService
+    private val cloneDataService: CloneDataService,
+    private val extraPortRepository: ServerExtraPortRepository? = null
 ) {
 
     private val log = LoggerFactory.getLogger(ServerService::class.java)
@@ -52,7 +54,9 @@ class ServerService(
         disableHealthcheck: Boolean? = null,
         forceRedownload: Boolean? = null,
         jvmMetricsEnabled: Boolean? = null,
-        serverType: ServerType? = null
+        serverType: ServerType? = null,
+        bedrockEnabled: Boolean? = null,
+        bedrockSignallingPort: Int? = null
     ) {
         val newNetworkId: Uuid? = networkId?.ifEmpty { null }
             ?.let { parseUuid(it) ?: throw UnprocessableException("Invalid network_id") }
@@ -74,6 +78,24 @@ class ServerService(
             throw UnprocessableException("container_listen_port must be between 1 and 65535")
         }
         val normalizedProtocol = containerProtocol?.let { validateContainerProtocol(it) }
+
+        val effectiveListenPort = containerListenPort
+            ?: serverRow.containerListenPort
+            ?: defaultContainerListenPort(targetType)
+        val effectiveBedrockEnabled = bedrockEnabled ?: serverRow.bedrockEnabled
+        val effectiveBedrockPort = when {
+            !effectiveBedrockEnabled -> null
+            bedrockSignallingPort != null -> bedrockSignallingPort
+            else -> serverRow.bedrockSignallingPort
+        }
+        validateBedrockSignalling(
+            enabled = effectiveBedrockEnabled,
+            signallingPort = effectiveBedrockPort,
+            listenPort = effectiveListenPort,
+            extraPorts = extraPortRepository?.findByServerId(id)
+                ?.map { BedrockPortMapping(it.containerPort, it.protocol) }
+                .orEmpty()
+        )
 
         if (newNetworkId != null) {
             networkService?.requireSingleNodeForNetwork(newNetworkId, serverRow.nodeId, excludeServerId = id)
@@ -116,6 +138,13 @@ class ServerService(
                 if (itzgImageTag != null) e.itzgImageTag = itzgImageTag
                 if (customServerJar != null) e.customServerJar = customServerJar.ifBlank { null }
                 if (containerListenPort != null) e.containerListenPort = containerListenPort
+                if (bedrockEnabled != null) {
+                    e.bedrockEnabled = bedrockEnabled
+                    if (!bedrockEnabled) e.bedrockSignallingPort = null
+                }
+                if (bedrockSignallingPort != null && effectiveBedrockEnabled) {
+                    e.bedrockSignallingPort = bedrockSignallingPort
+                }
                 if (normalizedProtocol != null) {
                     // The host port is stable across this update, so keep the registry's protocol
                     // rows in step with the mapping: BOTH owns one row per transport, and dropping

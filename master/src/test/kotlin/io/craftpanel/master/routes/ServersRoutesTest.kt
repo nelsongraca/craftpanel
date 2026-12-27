@@ -25,6 +25,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -152,7 +154,8 @@ class ServersRoutesTest :
                     specSync = specSync,
                     modRepository = repos.modRepository,
                     proxyBackendRepository = repos.proxyBackendRepository,
-                    cloneDataService = cloneDataService
+                    cloneDataService = cloneDataService,
+                    extraPortRepository = repos.extraPortRepository
                 ),
                 provisioning,
                 ServerQueryService(
@@ -3015,6 +3018,159 @@ class ServersRoutesTest :
                             .firstOrNull()
                     }
                     created shouldNotBe null
+                }
+            }
+        }
+
+        context("Bedrock NetherNet signalling configuration") {
+            test("POST servers creates a server with Bedrock signalling enabled") {
+                testApplication {
+                    testApp { _ -> configureServersTest() }
+                    val client = jsonClient()
+                    val userId = createUser()
+                    assignGlobalGroup(userId, "Super Admin")
+                    val nodeId = createNode()
+
+                    val resp = client.post("/api/servers") {
+                        bearerAuth(tokenFor(userId))
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """{"name":"bedrock-srv","node_id":"$nodeId","server_type":"PAPER","memory_mb":1024,""" +
+                                """"bedrock_enabled":true,"bedrock_signalling_port":19132}"""
+                        )
+                    }
+                    resp.status shouldBe HttpStatusCode.Created
+                    val body = resp.body<JsonObject>()
+                    body["bedrock_enabled"]!!.jsonPrimitive.boolean shouldBe true
+                    body["bedrock_signalling_port"]!!.jsonPrimitive.int shouldBe 19132
+                    transaction {
+                        val row = Servers.selectAll().where { Servers.name eq "bedrock-srv" }.first()
+                        row[Servers.bedrockEnabled] shouldBe true
+                        row[Servers.bedrockSignallingPort] shouldBe 19132
+                    }
+                }
+            }
+
+            test("POST servers rejects Bedrock enabled without a signalling port") {
+                testApplication {
+                    testApp { _ -> configureServersTest() }
+                    val client = jsonClient()
+                    val userId = createUser()
+                    assignGlobalGroup(userId, "Super Admin")
+                    val nodeId = createNode()
+
+                    val resp = client.post("/api/servers") {
+                        bearerAuth(tokenFor(userId))
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """{"name":"bedrock-bad","node_id":"$nodeId","server_type":"PAPER","memory_mb":1024,"bedrock_enabled":true}"""
+                        )
+                    }
+                    resp.status shouldBe HttpStatusCode.UnprocessableEntity
+                    transaction { Servers.selectAll().count() shouldBe 0L }
+                }
+            }
+
+            test("POST servers rejects a signalling port equal to the Java listen port") {
+                testApplication {
+                    testApp { _ -> configureServersTest() }
+                    val client = jsonClient()
+                    val userId = createUser()
+                    assignGlobalGroup(userId, "Super Admin")
+                    val nodeId = createNode()
+
+                    val resp = client.post("/api/servers") {
+                        bearerAuth(tokenFor(userId))
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """{"name":"bedrock-clash","node_id":"$nodeId","server_type":"PAPER","memory_mb":1024,""" +
+                                """"bedrock_enabled":true,"bedrock_signalling_port":25565}"""
+                        )
+                    }
+                    resp.status shouldBe HttpStatusCode.UnprocessableEntity
+                }
+            }
+
+            test("PATCH server enables, updates and disables Bedrock signalling") {
+                testApplication {
+                    testApp { _ -> configureServersTest() }
+                    val client = jsonClient()
+                    val userId = createUser()
+                    assignGlobalGroup(userId, "Super Admin")
+                    val nodeId = createNode()
+                    val serverId = createServer(nodeId)
+
+                    client.patch("/api/servers/$serverId") {
+                        bearerAuth(tokenFor(userId))
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"bedrock_enabled":true,"bedrock_signalling_port":19132}""")
+                    }.status shouldBe HttpStatusCode.NoContent
+
+                    client.get("/api/servers/$serverId") { bearerAuth(tokenFor(userId)) }.body<JsonObject>()
+                        .let { body ->
+                            body["bedrock_enabled"]!!.jsonPrimitive.boolean shouldBe true
+                            body["bedrock_signalling_port"]!!.jsonPrimitive.int shouldBe 19132
+                        }
+
+                    client.patch("/api/servers/$serverId") {
+                        bearerAuth(tokenFor(userId))
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"bedrock_enabled":false}""")
+                    }.status shouldBe HttpStatusCode.NoContent
+
+                    client.get("/api/servers/$serverId") { bearerAuth(tokenFor(userId)) }.body<JsonObject>()
+                        .let { body ->
+                            body["bedrock_enabled"]!!.jsonPrimitive.boolean shouldBe false
+                            body["bedrock_signalling_port"]!!.jsonPrimitive.content shouldBe "null"
+                        }
+                }
+            }
+
+            test("PATCH server rejects a signalling port colliding with a TCP extra port") {
+                testApplication {
+                    testApp { _ -> configureServersTest() }
+                    val client = jsonClient()
+                    val userId = createUser()
+                    assignGlobalGroup(userId, "Super Admin")
+                    val nodeId = createNode()
+                    val serverId = createServer(nodeId)
+                    repos.extraPortRepository.createExtraPort(
+                        serverId = serverId,
+                        nodeId = nodeId,
+                        name = "Geyser",
+                        containerPort = 19132,
+                        hostPort = 19145,
+                        protocol = "TCP"
+                    )
+
+                    val resp = client.patch("/api/servers/$serverId") {
+                        bearerAuth(tokenFor(userId))
+                        contentType(ContentType.Application.Json)
+                        setBody("""{"bedrock_enabled":true,"bedrock_signalling_port":19132}""")
+                    }
+                    resp.status shouldBe HttpStatusCode.UnprocessableEntity
+                }
+            }
+
+            test("export includes Bedrock fields") {
+                testApplication {
+                    testApp { _ -> configureServersTest() }
+                    val client = jsonClient()
+                    val userId = createUser()
+                    assignGlobalGroup(userId, "Super Admin")
+                    val nodeId = createNode()
+                    val serverId = createServer(nodeId)
+                    transaction {
+                        Server.findById(serverId)?.let {
+                            it.bedrockEnabled = true
+                            it.bedrockSignallingPort = 19132
+                        }
+                    }
+
+                    val body = client.get("/api/servers/$serverId/export") { bearerAuth(tokenFor(userId)) }
+                        .body<JsonObject>()
+                    body["bedrock_enabled"]!!.jsonPrimitive.boolean shouldBe true
+                    body["bedrock_signalling_port"]!!.jsonPrimitive.int shouldBe 19132
                 }
             }
         }

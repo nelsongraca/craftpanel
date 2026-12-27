@@ -1,6 +1,7 @@
 package io.craftpanel.agent.grpc
 
 import io.craftpanel.agent.docker.RouterSupervisor
+import io.craftpanel.agent.docker.TraefikSupervisor
 import io.craftpanel.agent.grpc.handlers.BackupHandler
 import io.craftpanel.agent.grpc.handlers.ConsoleHandler
 import io.craftpanel.agent.grpc.handlers.ContainerHandler
@@ -50,7 +51,8 @@ class CommandDispatcher private constructor(private val entries: Map<PayloadCase
             console: ConsoleHandler,
             bulkClient: BulkDataClient,
             runtimeSettings: RuntimeSettingsHandler,
-            routerSupervisor: RouterSupervisor
+            routerSupervisor: RouterSupervisor,
+            traefikSupervisor: TraefikSupervisor? = null
         ): CommandDispatcher = CommandDispatcher(
             buildMap {
                 fun entry(mode: Mode, handle: suspend (msg: MasterMessage, out: AgentOutbound) -> Unit) = Entry(mode, handle)
@@ -75,6 +77,9 @@ class CommandDispatcher private constructor(private val entries: Map<PayloadCase
 
                 // Explicit planned-downtime action: recreate mc-router to apply a pre-pulled image.
                 put(PayloadCase.RECREATE_ROUTER, entry(Mode.CONCURRENT) { _, _ -> routerSupervisor.recreateNow() })
+                if (traefikSupervisor != null) {
+                    put(PayloadCase.RECREATE_TRAEFIK, entry(Mode.CONCURRENT) { _, _ -> traefikSupervisor.recreateNow() })
+                }
 
                 put(PayloadCase.TRIGGER_BACKUP, entry(Mode.CONCURRENT) { msg, out -> backup.handleTriggerBackup(msg.triggerBackup, out) })
                 put(PayloadCase.DELETE_BACKUP, entry(Mode.CONCURRENT) { msg, out -> backup.handleDeleteBackup(msg.deleteBackup) })

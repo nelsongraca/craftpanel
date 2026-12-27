@@ -136,6 +136,25 @@ fun Route.nodesRoutes(nodeService: NodeService) {
                 call.respond(HttpStatusCode.Accepted, MessageResponse("Recreate command sent"))
             }
 
+            post("/{id}/traefik/recreate", {
+                operationId = "recreateNodeTraefik"
+                summary = "Recreate node managed Traefik"
+                request { pathParameter<String>("id") }
+                response {
+                    code(HttpStatusCode.Accepted) { body<MessageResponse>() }
+                    code(HttpStatusCode.BadGateway) { body<ErrorResponse>() }
+                    code(HttpStatusCode.NotFound) { body<ErrorResponse>() }
+                    code(HttpStatusCode.Forbidden) { body<ErrorResponse>() }
+                    code(HttpStatusCode.Unauthorized) { body<ErrorResponse>() }
+                }
+            }) {
+                call.requirePermission(Permission.SYSTEM_NODES)
+                val id = parseNodeId(call.parameters["id"])
+                    ?: return@post call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid node ID"))
+                nodeService.recreateTraefik(id)
+                call.respond(HttpStatusCode.Accepted, MessageResponse("Recreate command sent"))
+            }
+
             patch("/{id}", {
                 operationId = "updateNode"
                 summary = "Update node"

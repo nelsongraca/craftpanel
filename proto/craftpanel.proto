@@ -113,7 +113,8 @@ message AgentRuntimeSettings {
   // reason; the per-server `enabled` flag stays on ServerDesiredState.jvm_metrics.
   uint32 jvm_metrics_poll_interval_seconds = 5;
   // Interval (seconds) between best-effort pre-pulls of every managed server image and the
-  // mc-router image, so an update is already local when it is applied at the next restart.
+  // mc-router / traefik images, so an update is already local when it is applied at the next
+  // restart.
   // 0 disables pre-pulling. Docker's pull is a no-op when the tag has not moved.
   uint32 image_refresh_interval_seconds = 6;
   // mc-router image to provision. Master DB is authoritative; a blank value means "no snapshot
@@ -125,6 +126,9 @@ message AgentRuntimeSettings {
   // minute (the stalest one), so these are per-server intervals, not a node-wide sweep period.
   uint32 disk_usage_running_interval_seconds = 8;
   uint32 disk_usage_stopped_interval_seconds = 9;
+  // traefik image to provision for NetherNet HTTP signalling. Master DB is authoritative; a
+  // blank value falls back to TRAEFIK_IMAGE / the agent's built-in default.
+  string traefik_image = 10;
 }
 
 // Pushed on the control stream when an install-wide agent tuning value changes, so connected
@@ -267,6 +271,10 @@ message MasterMessage {
     // Batch file upload: agent opens one ReceiveFromMaster transfer and receives all
     // files framed by BulkChunk.file_path / file_end.
     UploadFilesCommand upload_files = 32;
+
+    // Explicit operator action from the node page: recreate the traefik container now, at a
+    // chosen downtime window, applying a pre-pulled newer image. Never sent automatically.
+    RecreateTraefikCommand recreate_traefik = 33;
   }
 }
 
@@ -335,6 +343,10 @@ message AgentMessage {
     // Slow-cadence per-server data directory size (apparent bytes). One message per server
     // measured; omitted while disconnected.
     ServerDiskUsageUpdate disk_usage = 26;
+
+    // Managed traefik liveness / update-available / listening port. Sent on connect and whenever
+    // any value changes, so master can surface the node-page status and reserve the host port.
+    TraefikStatusUpdate traefik_status = 28;
   }
 }
 
@@ -356,6 +368,10 @@ message NodeStateSnapshot {
   // was created (the tag now resolves to a different image id). The router is never recreated
   // automatically while it is healthy — this drives the node-page "update available" signal.
   bool router_update_available = 5;
+  // Managed traefik state — reported in the opening snapshot so a reconnect re-seeds the node page.
+  bool traefik_running = 6;
+  bool traefik_update_available = 7;
+  int32 traefik_http_port = 8;
 }
 
 message ContainerState {
@@ -459,6 +475,9 @@ message StartContainerCommand {
   // BungeeCord `listeners[0].proxy_protocol`). The agent reads it to add `--use-proxy` when
   // probing the container for player counts. Master-owned; never user-editable.
   bool proxy_protocol = 21;
+  // Container-internal TCP port where Geyser/NetherNet serves its HTTP signalling endpoint.
+  // 0 = not routed through the managed traefik instance.
+  int32 bedrock_signalling_port = 22;
 }
 
 message ExtraPortBinding {
@@ -640,6 +659,11 @@ message ShutdownCommand {
 // Sent only from the explicit "Recreate proxy" node action — the router is never restarted
 // implicitly while it is healthy.
 message RecreateRouterCommand {
+}
+
+// Master → Agent: recreate the managed traefik container now, applying any pre-pulled newer image.
+// Sent only from the explicit "Recreate Traefik" node action.
+message RecreateTraefikCommand {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -948,6 +972,14 @@ message RouterStatusUpdate {
   // True when the tag's current image differs from the image the running router container was
   // created from — i.e. a newer image is pre-pulled and ready to apply at a planned downtime.
   bool update_available = 2;
+}
+
+// Agent → Master: managed traefik state. Sent on connect and whenever a value changes.
+message TraefikStatusUpdate {
+  bool running = 1;
+  bool update_available = 2;
+  // Host TCP port the managed traefik entrypoint is bound to (used for port-allocation exclusion).
+  int32 http_port = 3;
 }
 
 message RsyncReadyUpdate {
