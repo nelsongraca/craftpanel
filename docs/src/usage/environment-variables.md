@@ -127,6 +127,12 @@ registration protocol and data-path rules.
 | `MCROUTER_CONTAINER_NAME`           | No             | `craftpanel-mc-router`           | Overrides the mc-router container name.                                                                        |
 | `MCROUTER_ENABLED`                  | No             | `true`                           | When `false`, the agent never provisions, attaches, detaches, or metrics-queries mc-router.                    |
 | `MCROUTER_LOG_LEVEL`                | No             | `warn`                           | mc-router log level (`debug`, `info`, `warn`, `error`); raise to `info`/`debug` to troubleshoot routing.       |
+| `TRAEFIK_IMAGE`                     | No             | `traefik:v3`                     | Fallback Traefik image. The `image_traefik` System Setting is authoritative; used only when that is blank.      |
+| `TRAEFIK_UPDATE_ON_START`           | No             | `true`                           | Whether to pull a fresh Traefik image on agent start. Set `false` to use the cached image.                      |
+| `TRAEFIK_CONTAINER_NAME`            | No             | `craftpanel-traefik`             | Overrides the managed Traefik container name.                                                                    |
+| `TRAEFIK_ENABLED`                   | No             | `true`                           | When `false`, the agent never provisions, attaches, detaches, or reports the managed Traefik container.         |
+| `TRAEFIK_LOG_LEVEL`                 | No             | `warn`                           | Traefik log level (`debug`, `info`, `warn`, `error`).                                                           |
+| `TRAEFIK_HTTP_PORT`                 | No             | `19132`                          | Host TCP port for plain-HTTP NetherNet signalling routes. Reserved from the extra-port allocator.               |
 | `PULL_MAX_IMAGE_AGE_HOURS`          | No             | `24`                             | Max age of a locally-cached image before a fresh pull is attempted.                                            |
 | `HEARTBEAT_FILE`                    | No             | `/tmp/agent-heartbeat`           | Internal — path the agent touches on successful auth and every metrics tick; used by the container healthcheck. |
 
@@ -184,7 +190,8 @@ DATABASE_PASSWORD_FILE=/run/secrets/db_password
 | `80`            | Traefik                | `80`        | the internet                      | HTTP; redirects to HTTPS                                             |
 | `443`           | Traefik                | `443`       | the internet                      | HTTPS UI and API (WSS included)                                      |
 | `50051`         | master gRPC            | `50051`     | every agent host                  | Control stream + bulk-data transfers                                 |
-| `25565`         | mc-router              | `25565`     | players                           | Minecraft player ingress (per node)                                  |
+| `25565`         | mc-router              | `25565`     | players                           | Minecraft Java player ingress (per node)                             |
+| `19132`         | managed Traefik        | `19132`     | Bedrock players                   | Plain-HTTP NetherNet signalling (per node); gameplay UDP is direct   |
 | `8080`          | master HTTP            | `8080`      | Traefik/frontend (internal)       | REST API; health probe at `GET /health`                              |
 | `3000`          | frontend               | `3000`      | Traefik (internal)                | Next.js server; health probe at `GET /healthz`                       |
 | `5432`          | PostgreSQL             | `5432`      | master (internal)                 | Database                                                             |

@@ -6,7 +6,7 @@ CraftPanel ships as three Docker images (`master`, `frontend`, `agent`) plus Pos
 
 - A host with Docker and the Compose plugin installed
 - A domain name pointed at the host's public IP
-- Ports `80` and `443` open (HTTP/HTTPS via Traefik), and `25565` open for Minecraft player ingress. Open `50051` only if you plan to attach agents on other hosts. See [Ports](environment-variables.md#ports) for the full list.
+- Ports `80` and `443` open (HTTP/HTTPS via Traefik), `25565` open for Minecraft Java player ingress, and `19132` TCP open if using Bedrock/NetherNet signalling (gameplay UDP ports are exposed per server). Open `50051` only if you plan to attach agents on other hosts. See [Ports](environment-variables.md#ports) for the full list.
 - An empty directory on the host for server data (e.g. `/opt/craftpanel/data`)
 
 ## Configure

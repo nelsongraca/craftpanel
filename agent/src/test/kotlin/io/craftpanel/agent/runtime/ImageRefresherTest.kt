@@ -20,7 +20,8 @@ class ImageRefresherTest :
                 containerManager = cm,
                 managedImages = { setOf("itzg/minecraft-server:latest", "itzg/mc-proxy:latest", "itzg/minecraft-server:latest") },
                 routerImage = { "itzg/mc-router:latest" },
-                settingsStore = store()
+                settingsStore = store(),
+                traefikImage = { "traefik:v3" }
             )
 
             runBlocking { refresher.refreshAll() }
@@ -28,7 +29,8 @@ class ImageRefresherTest :
             cm.calls.filter { it.startsWith("refresh:") } shouldContainExactlyInAnyOrder listOf(
                 "refresh:itzg/minecraft-server:latest",
                 "refresh:itzg/mc-proxy:latest",
-                "refresh:itzg/mc-router:latest"
+                "refresh:itzg/mc-router:latest",
+                "refresh:traefik:v3"
             )
         }
 

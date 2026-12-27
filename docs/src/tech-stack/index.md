@@ -12,6 +12,7 @@
 | Game Servers      | `itzg/minecraft-server`        | All non-proxy server types                                                                                  |
 | Proxy Servers     | `itzg/mc-proxy`                | Velocity, BungeeCord, Waterfall                                                                             |
 | Player Ingress    | `itzg/mc-router`               | One per node; named `craftpanel-mc-router-<node-id>` for Swarm uniqueness; provisioned by the agent on startup with `IN_DOCKER=true`, `DYNAMIC_PROXY_PROTOCOL=true` and `LOG_LEVEL=warn`; routes by `mc-router.host` container labels |
+| Bedrock Signalling | `traefik`                      | One managed `craftpanel-traefik` per node; plain HTTP Host routing from the same server hostname list to Geyser's container-internal NetherNet signalling port |
 | DNS Management    | Cloudflare API (default)       | Dynamic A records for exposed servers; pluggable provider interface                                         |
 
 ## Master ↔ Agent Communication

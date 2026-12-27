@@ -45,6 +45,8 @@ data class ServerProvisionSpec(
     val customServerJar: String? = null,
     val containerListenPort: Int? = null,
     val containerProtocol: String? = null,
+    val bedrockEnabled: Boolean? = null,
+    val bedrockSignallingPort: Int? = null,
     val disableHealthcheck: Boolean? = null,
     val forceRedownload: Boolean? = null,
     val jvmMetricsEnabled: Boolean? = null,
@@ -134,6 +136,14 @@ class ServerProvisioning(
         if (spec.containerListenPort != null && (spec.containerListenPort <= 0 || spec.containerListenPort > 65535)) {
             throw UnprocessableException("container_listen_port must be between 1 and 65535")
         }
+        val enableBedrock = spec.bedrockEnabled ?: false
+        val listenPort = spec.containerListenPort ?: defaultContainerListenPort(st)
+        validateBedrockSignalling(
+            enabled = enableBedrock,
+            signallingPort = spec.bedrockSignallingPort,
+            listenPort = listenPort,
+            extraPorts = spec.extraPorts.map { BedrockPortMapping(it.containerPort, it.protocol) }
+        )
         val nodeKotlinId = parseUuid(spec.nodeId) ?: throw UnprocessableException("Invalid node_id")
         val networkKotlinId = spec.networkId?.let { parseUuid(it) ?: throw UnprocessableException("Invalid network_id") }
 
@@ -207,6 +217,8 @@ class ServerProvisioning(
             customServerJar = source.customServerJar,
             containerListenPort = source.containerListenPort,
             containerProtocol = source.containerProtocol,
+            bedrockEnabled = source.bedrockEnabled,
+            bedrockSignallingPort = source.bedrockSignallingPort,
             disableHealthcheck = source.disableHealthcheck,
             forceRedownload = source.forceRedownload,
             jvmMetricsEnabled = source.jvmMetricsEnabled,
@@ -241,6 +253,7 @@ class ServerProvisioning(
     }
 
     private fun attemptCreate(spec: ServerProvisionSpec, st: ServerType, proto: String, expiryLocal: kotlinx.datetime.LocalDateTime?, nodeKotlinId: Uuid, networkKotlinId: Uuid?): ServerView {
+        val enableBedrock = spec.bedrockEnabled ?: false
         val node = nodeRepository.findById(nodeKotlinId) ?: throw UnprocessableException("Node not found")
         if (node.status != "ACTIVE") throw UnprocessableException("Node is not active")
         if (networkKotlinId != null && networkRepository.findById(networkKotlinId) == null) {
@@ -279,6 +292,8 @@ class ServerProvisioning(
                 this.customServerJar = spec.customServerJar
                 this.containerListenPort = spec.containerListenPort
                 this.containerProtocol = proto
+                this.bedrockEnabled = enableBedrock
+                this.bedrockSignallingPort = if (enableBedrock) spec.bedrockSignallingPort else null
                 this.disableHealthcheck = spec.disableHealthcheck ?: false
                 this.forceRedownload = spec.forceRedownload ?: false
                 this.jvmMetricsEnabled = spec.jvmMetricsEnabled ?: !st.isPicolimbo

@@ -661,6 +661,7 @@ export default function ServerDetailPage() {
                         serverType={server.server_type}
                         currentContainerPort={server.container_listen_port}
                         currentProtocol={server.container_protocol}
+                        bedrockSignallingPort={server.bedrock_enabled ? server.bedrock_signalling_port : null}
                     />
                 </TabsContent>
                 {!isProxy && (

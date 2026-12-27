@@ -18,7 +18,7 @@ import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import kotlin.uuid.Uuid
 
-class ServerExtraPortRepositoryImpl(private val portAllocator: PortAllocator) : ServerExtraPortRepository {
+class ServerExtraPortRepositoryImpl(private val portAllocator: PortAllocator, private val reservedHostPorts: (Uuid) -> Set<Int> = { emptySet() }) : ServerExtraPortRepository {
 
     override fun findByServerId(serverId: Uuid): List<ServerExtraPortRow> = transaction {
         ServerExtraPort.find { ServerExtraPorts.serverId eq serverId }
@@ -29,17 +29,18 @@ class ServerExtraPortRepositoryImpl(private val portAllocator: PortAllocator) : 
         // The route validates the value; the fallback keeps older callers (and pre-BOTH rows) on TCP.
         val protoUpper = PortProtocols.normalize(protocol) ?: PortProtocols.TCP
 
+        val reserved = reservedHostPorts(nodeId)
         val allocatedHostPort = if (hostPort != null && hostPort > 0) {
             val usedPorts = PortRegistry.selectAll()
                 .where { PortRegistry.nodeId eq nodeId }
                 .map { it[PortRegistry.port] }
                 .toSet()
-            if (usedPorts.contains(hostPort)) {
+            if (usedPorts.contains(hostPort) || reserved.contains(hostPort)) {
                 throw ConflictException("Port $hostPort is already in use on this node")
             }
             hostPort
         } else {
-            portAllocator.allocate(nodeId)
+            portAllocator.allocate(nodeId, reserved = reserved)
         }
 
         val entity = ServerExtraPort.new {

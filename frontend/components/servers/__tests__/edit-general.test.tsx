@@ -163,4 +163,45 @@ describe("EditGeneral", () => {
         expect(call.path).toEqual({id: "s1"});
         expect(call.body.expires_at).toMatch(/^2027-03-15T09:30/);
     });
+
+    it("shows the signalling port only after Enable Bedrock is checked and sends both on save", async () => {
+        vi.mocked(updateServer).mockResolvedValue({data: {}, error: undefined, response: new Response()});
+        const user = userEvent.setup();
+        render(<EditGeneral server={makeServer()} permissions={["*"]} onSaved={vi.fn()} />);
+        await user.click(screen.getByTitle("Edit General Settings"));
+        expect(screen.queryByLabelText("NetherNet Signalling Port")).not.toBeInTheDocument();
+
+        const toggles = screen.getAllByRole("switch");
+        // Switches: Disabled, Enable Bedrock, JVM Metrics.
+        await user.click(toggles[1]);
+        const portInput = await screen.findByLabelText("NetherNet Signalling Port");
+        await user.type(portInput, "19132");
+        await user.click(screen.getByText("Save"));
+
+        await waitFor(() => expect(updateServer).toHaveBeenCalled());
+        const body = vi.mocked(updateServer).mock.calls[0][0].body as Record<string, unknown>;
+        expect(body.bedrock_enabled).toBe(true);
+        expect(body.bedrock_signalling_port).toBe(19132);
+    });
+
+    it("clears the signalling port when disabling Bedrock", async () => {
+        vi.mocked(updateServer).mockResolvedValue({data: {}, error: undefined, response: new Response()});
+        const user = userEvent.setup();
+        render(
+            <EditGeneral
+                server={makeServer({bedrock_enabled: true, bedrock_signalling_port: 19132})}
+                permissions={["*"]}
+                onSaved={vi.fn()}
+            />,
+        );
+        await user.click(screen.getByTitle("Edit General Settings"));
+        expect(screen.getByLabelText("NetherNet Signalling Port")).toHaveValue(19132);
+        await user.click(screen.getAllByRole("switch")[1]);
+        await user.click(screen.getByText("Save"));
+
+        await waitFor(() => expect(updateServer).toHaveBeenCalled());
+        const body = vi.mocked(updateServer).mock.calls[0][0].body as Record<string, unknown>;
+        expect(body.bedrock_enabled).toBe(false);
+        expect(body.bedrock_signalling_port).toBeNull();
+    });
 });

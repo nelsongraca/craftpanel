@@ -94,6 +94,8 @@ class ServerSpecSyncTest :
                         customServerJar = r[Servers.customServerJar],
                         containerListenPort = r[Servers.containerListenPort],
                         containerProtocol = r[Servers.containerProtocol],
+                        bedrockEnabled = r[Servers.bedrockEnabled],
+                        bedrockSignallingPort = r[Servers.bedrockSignallingPort],
                         disableHealthcheck = r[Servers.disableHealthcheck],
                         forceRedownload = r[Servers.forceRedownload],
                         jvmMetricsEnabled = r[Servers.jvmMetricsEnabled],
@@ -122,6 +124,23 @@ class ServerSpecSyncTest :
 
         fun delivered(): Boolean = transaction {
             Servers.selectAll().where { Servers.id eq serverId }.first()[Servers.specDelivered]
+        }
+
+        test("buildStartSpec carries the NetherNet signalling port only when Bedrock is enabled") {
+            transaction {
+                Servers.update({ Servers.id eq serverId }) {
+                    it[bedrockEnabled] = true
+                    it[bedrockSignallingPort] = 19132
+                }
+            }
+            testServerSpecSync(repos).buildStartSpec(serverRow()).bedrockSignallingPort shouldBe 19132
+
+            transaction {
+                Servers.update({ Servers.id eq serverId }) {
+                    it[bedrockEnabled] = false
+                }
+            }
+            testServerSpecSync(repos).buildStartSpec(serverRow()).bedrockSignallingPort shouldBe 0
         }
 
         // ── sendDesiredState ───────────────────────────────────────────────────

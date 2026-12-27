@@ -34,6 +34,7 @@ class AgentRuntimeSettingsService(private val settingsProvider: SettingsProvider
             jvmMetricsPollIntervalSeconds = s.jvmMetricsPollIntervalSeconds
             imageRefreshIntervalSeconds = s.imageRefreshIntervalSeconds
             mcRouterImage = s.imageMcRouter
+            traefikImage = s.imageTraefik
             diskUsageRunningIntervalSeconds = s.diskUsageRunningIntervalSeconds
             diskUsageStoppedIntervalSeconds = s.diskUsageStoppedIntervalSeconds
         }

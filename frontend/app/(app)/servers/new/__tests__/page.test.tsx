@@ -371,4 +371,28 @@ describe("NewServerPage", () => {
             });
         });
     });
+
+    it("submits Bedrock NetherNet signalling config when enabled", async () => {
+        vi.mocked(createServer).mockResolvedValue({
+            data: {id: "new-srv"} as ServerResponse,
+            error: undefined,
+        });
+        await renderWith({nodes: [node({id: "n1"})]});
+        const user = userEvent.setup();
+        await user.type(screen.getByPlaceholderText("survival-1"), "bedrock-srv");
+        await user.click(screen.getByLabelText("Enable Bedrock"));
+        await user.type(screen.getByPlaceholderText("19132"), "19132");
+        await user.click(screen.getByText("Create Server"));
+
+        await waitFor(() => {
+            expect(createServer).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    body: expect.objectContaining({
+                        bedrock_enabled: true,
+                        bedrock_signalling_port: 19132,
+                    }),
+                }),
+            );
+        });
+    });
 });

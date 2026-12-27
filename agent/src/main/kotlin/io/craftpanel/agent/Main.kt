@@ -5,6 +5,7 @@ import io.craftpanel.agent.config.AgentConfig
 import io.craftpanel.agent.config.RuntimeSettingsStore
 import io.craftpanel.agent.di.agentModule
 import io.craftpanel.agent.docker.RouterSupervisor
+import io.craftpanel.agent.docker.TraefikSupervisor
 import io.craftpanel.agent.grpc.ConnectionManager
 import io.craftpanel.agent.runtime.AgentRuntime
 import kotlinx.coroutines.launch
@@ -58,6 +59,10 @@ fun main(): Unit = runBlocking {
     // Process-scoped: the router supervisor is created once and reused across reconnects.
     launch {
         koin.get<RouterSupervisor>()
+            .run()
+    }
+    launch {
+        koin.get<TraefikSupervisor>()
             .run()
     }
 

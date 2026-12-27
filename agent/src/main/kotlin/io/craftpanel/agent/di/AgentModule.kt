@@ -102,14 +102,31 @@ val agentModule = module {
         )
     }
     single {
+        TraefikProvisioner(
+            docker = get(),
+            imageProvider = {
+                get<RuntimeSettingsStore>().current().traefikImage
+                    .ifBlank { get<AgentConfig>().traefikImage }
+            },
+            updateOnStart = get<AgentConfig>().traefikUpdateOnStart,
+            networkName = get<AgentConfig>().craftpanelNetwork,
+            containerNameOverride = get<AgentConfig>().traefikContainerName,
+            logLevel = get<AgentConfig>().traefikLogLevel,
+            httpPort = get<AgentConfig>().traefikHttpPort
+        )
+    }
+    single {
         NetworkManager(
-            get(),
-            get<McRouterProvisioner>().containerName,
-            get<AgentConfig>().mcRouterEnabled,
-            get<AgentConfig>().containerNamePrefix
+            docker = get(),
+            mcRouterContainerName = get<McRouterProvisioner>().containerName,
+            mcRouterEnabled = get<AgentConfig>().mcRouterEnabled,
+            containerPrefix = get<AgentConfig>().containerNamePrefix,
+            traefikContainerName = get<TraefikProvisioner>().containerName,
+            traefikEnabled = get<AgentConfig>().traefikEnabled
         )
     }
     single { RouterSupervisor(get(), get(), get<AgentConfig>().mcRouterEnabled, out = get()) }
+    single { TraefikSupervisor(get(), get(), get<AgentConfig>().traefikEnabled, out = get()) }
     single { MetricsCollector(get()) }
     single {
         RsyncMigrator(
@@ -125,7 +142,8 @@ val agentModule = module {
             get<ContainerManager>(),
             get<NetworkManager>(),
             get<AgentConfig>(),
-            ensureRouterRunning = { get<RouterSupervisor>().ensureReady() }
+            ensureRouterRunning = { get<RouterSupervisor>().ensureReady() },
+            ensureTraefikRunning = { get<TraefikSupervisor>().ensureReady() }
         )
     }
     single {
@@ -168,7 +186,11 @@ val agentModule = module {
                 get<RuntimeSettingsStore>().current().mcRouterImage
                     .ifBlank { get<AgentConfig>().mcRouterImage }
             },
-            settingsStore = get()
+            settingsStore = get(),
+            traefikImage = {
+                get<RuntimeSettingsStore>().current().traefikImage
+                    .ifBlank { get<AgentConfig>().traefikImage }
+            }
         )
     }
     single {
@@ -215,7 +237,8 @@ val agentModule = module {
                 console = get(),
                 bulkClient = get(),
                 runtimeSettings = get(),
-                routerSupervisor = get()
+                routerSupervisor = get(),
+                traefikSupervisor = get()
             )
         }
         scoped {
@@ -224,7 +247,8 @@ val agentModule = module {
                 routerSupervisor = get(),
                 dispatcher = get(),
                 out = get(),
-                nodeKey = get<NodeIdentity>().nodeKey
+                nodeKey = get<NodeIdentity>().nodeKey,
+                traefikSupervisor = get()
             )
         }
     }

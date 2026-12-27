@@ -45,18 +45,17 @@ class OutboundSink {
         outbound?.tryRouterStatus(running, updateAvailable)
     }
 
+    /** Managed traefik liveness / update / port signal; snapshot re-seeds on reconnect. */
+    fun tryTraefikStatus(running: Boolean, updateAvailable: Boolean, httpPort: Int) {
+        outbound?.tryTraefikStatus(running, updateAvailable, httpPort)
+    }
+
     /**
      * Runs [block] and reports [success]/UNHEALTHY when a connection is open. Unlike the underlying
      * [AgentOutbound.withStatus], the block always runs — convergence must proceed offline — only the
      * status emission is skipped.
      */
-    suspend fun withStatus(
-        serverId: String,
-        success: ServerStatusUpdate.ServerStatus?,
-        log: Logger,
-        context: String,
-        block: suspend () -> Unit
-    ) {
+    suspend fun withStatus(serverId: String, success: ServerStatusUpdate.ServerStatus?, log: Logger, context: String, block: suspend () -> Unit) {
         val out = outbound
         runCatching { block() }
             .onSuccess { if (out != null && success != null && serverId.isNotEmpty()) out.tryServerStatus(serverId, success) }

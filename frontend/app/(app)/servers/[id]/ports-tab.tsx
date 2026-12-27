@@ -20,11 +20,13 @@ export function PortsTab({
     serverType,
     currentContainerPort,
     currentProtocol,
+    bedrockSignallingPort,
 }: {
     serverId: string;
     serverType: string;
     currentContainerPort?: number | null;
     currentProtocol?: string | null;
+    bedrockSignallingPort?: number | null;
 }) {
     const [portsData, setPortsData] = useState<ServerPortsResponse | null>(null);
     const [loading, setLoading] = useState(true);
@@ -91,7 +93,7 @@ export function PortsTab({
                 },
             });
             if (error) {
-                setFormError("Failed to add extra port.");
+                setFormError(error.message ?? "Failed to add extra port.");
             } else if (data) {
                 setShowAddModal(false);
                 setFormName("");
@@ -304,6 +306,12 @@ export function PortsTab({
                         <p className="mt-0.5 text-xs text-text-muted">
                             Additional ports exposed for plugins (Dynmap, Geyser, Votifier, etc.).
                         </p>
+                        {bedrockSignallingPort != null && (
+                            <p className="mt-1 text-xs text-text-muted">
+                                NetherNet signalling uses container port {bedrockSignallingPort} through Traefik —
+                                expose only Geyser&apos;s gameplay UDP port here.
+                            </p>
+                        )}
                     </div>
                     <button
                         onClick={() => setShowAddModal(true)}

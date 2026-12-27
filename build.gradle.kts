@@ -15,6 +15,16 @@ plugins {
 // ---------------------------------------------------------------------------
 version = project.property("craftpanel_version") as String
 
+// `test -PsystemTest` is a system-test-only invocation: the root aggregate dispatches to the
+// system-test suite instead of unit/frontend tests, and Gradle's task-name matching (which also
+// selects every subproject's `test` task) must not run the unit suites or their dependencies.
+val systemTestMode = project.hasProperty("systemTest")
+val rootTestRequested = gradle.startParameter.taskNames.any {
+    val normalized = if (it.startsWith(":")) it else ":$it"
+    normalized == ":test"
+}
+val systemTestsOnly = systemTestMode && rootTestRequested
+
 // ---------------------------------------------------------------------------
 // Release task — local: version from Conventional Commits (minor), changelog, tag, push.
 // The tag push triggers :publish.yml (no PAT needed: it is a developer push).
@@ -175,10 +185,11 @@ tasks.named("check") {
 
 tasks.register("test") {
     group = "verification"
-    description = "Runs all tests (JVM subprojects + frontend). Add -PsystemTest to include system-tests."
-    dependsOn(":master:test", ":agent:test", ":common:test", ":frontend:typecheckFrontend", ":frontend:testFrontend")
-    if (project.hasProperty("systemTest")) {
+    description = "Runs JVM + frontend tests. With -PsystemTest runs only the system-test suite."
+    if (systemTestMode) {
         dependsOn(":system-tests:test")
+    } else {
+        dependsOn(":master:test", ":agent:test", ":common:test", ":frontend:typecheckFrontend", ":frontend:testFrontend")
     }
 }
 
@@ -187,6 +198,22 @@ subprojects {
         .configureEach {
             jvmArgs("-Dnet.bytebuddy.experimental=true")
         }
+
+    // In `test -PsystemTest`, Gradle also selects every subproject's `test` task by name. Disable
+    // those unit suites and detach their dependencies so only the system-test graph runs.
+    if (systemTestsOnly && path != ":system-tests") {
+        tasks.matching { it.name == "test" }
+            .configureEach {
+                enabled = false
+                setDependsOn(emptyList<Any>())
+                if (this is Test) {
+                    // Drop the implicit test-classes/classpath builtBy edges too, so selecting
+                    // `test` by name does not pull each module's unit-test compilation into the graph.
+                    testClassesDirs = project.files()
+                    classpath = project.files()
+                }
+            }
+    }
 
     plugins.withId("org.jetbrains.kotlin.jvm") {
         apply(plugin = "com.diffplug.spotless")

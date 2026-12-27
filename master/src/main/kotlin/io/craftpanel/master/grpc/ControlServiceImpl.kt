@@ -8,6 +8,7 @@ import io.craftpanel.master.service.NodeAuthenticationException
 import io.craftpanel.master.service.NodeNotActiveException
 import io.craftpanel.master.service.NodeRegistrationService
 import io.craftpanel.master.service.NodeStateReconciler
+import io.craftpanel.master.service.TraefikStatusStore
 import io.craftpanel.proto.*
 import io.grpc.Status
 import io.grpc.StatusException
@@ -43,6 +44,8 @@ class ControlServiceImpl(
     private val dataOpResponseHandler: DataOpResponseHandler,
     // mc-router liveness/update state reported by the agent (node-page signal).
     private val routerStatusHandler: RouterStatusHandler,
+    // Managed traefik liveness/update/port state reported by the agent.
+    private val traefikStatusHandler: TraefikStatusHandler = TraefikStatusHandler(TraefikStatusStore()),
     // Install-wide agent runtime tuning included in register/identify responses.
     private val agentRuntimeSettingsService: AgentRuntimeSettingsService,
     // Limits unauthenticated registration attempts (RESOURCE_EXHAUSTED when exhausted).
@@ -155,10 +158,13 @@ class ControlServiceImpl(
             msg.hasNodeState() -> {
                 nodeStateHandler.handle(msg, msg.nodeId)
                 routerStatusHandler.handleSnapshot(msg.nodeState, msg.nodeId)
+                traefikStatusHandler.handleSnapshot(msg.nodeState, msg.nodeId)
                 registry.rebuildSymlinks(msg.nodeId)
             }
 
             msg.hasRouterStatus() -> routerStatusHandler.handle(msg, msg.nodeId)
+
+            msg.hasTraefikStatus() -> traefikStatusHandler.handle(msg, msg.nodeId)
 
             msg.hasNodeMetrics() -> nodeMetricsHandler.handle(msg, msg.nodeId, lastMetricsAt, lastEmittedHealth)
 
@@ -195,6 +201,7 @@ class ControlServiceImpl(
         )
         drainNodeRequests(nodeId)
         routerStatusHandler.clear(nodeId)
+        traefikStatusHandler.clear(nodeId)
         onNodeDisconnect(nodeId)
         if (wasOwner && !watchdogFired && !registry.isConnected(nodeId)) {
             log.warn("Node $nodeId: control stream disconnected — marking unreachable")

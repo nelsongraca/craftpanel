@@ -28,6 +28,7 @@ configuration (database credentials, secrets, DNS API keys) which lives in the c
 | `image_proxy`              | string  | `itzg/mc-proxy` | Base image for Velocity/BungeeCord/Waterfall proxies (applied on create/recreate) |
 | `image_picolimbo`          | string  | `ghcr.io/quozul/picolimbo` | Base image for PicoLimbo servers (applied on create/recreate) |
 | `image_mc_router`          | string  | `itzg/mc-router:latest` | mc-router image (pushed to agents live; a healthy router is never restarted automatically) |
+| `image_traefik`            | string  | `traefik:v3`            | managed Traefik image for NetherNet signalling (pushed live; healthy containers are never restarted automatically) |
 | `image_refresh_interval_seconds` | integer | `86400` | Agent pre-pull cadence for managed server + mc-router images (s); `0` disables (pushed to agents live) |
 | `disk_usage_running_interval_seconds` | integer | `3600` | Per-server data-directory sizing cadence for **running** servers (s); `0` disables (pushed to agents live) |
 | `disk_usage_stopped_interval_seconds` | integer | `21600` | Per-server data-directory sizing cadence for **stopped** servers (s); `0` disables (pushed to agents live) |
@@ -37,7 +38,7 @@ configuration (database credentials, secrets, DNS API keys) which lives in the c
 !!! note "Pushed to agents"
     The agent-facing keys (`jvm_metrics_poll_interval_seconds`, `metrics_poll_interval_seconds`,
     `metrics_collection_concurrency`, `agent_reconcile_interval_seconds`,
-    `image_refresh_interval_seconds`, `image_mc_router`,
+    `image_refresh_interval_seconds`, `image_mc_router`, `image_traefik`,
     `disk_usage_running_interval_seconds`, `disk_usage_stopped_interval_seconds`, plus the
     `restart_max_attempts`/`restart_window_seconds` pair) are pushed to every connected agent on
     connect and live whenever a value changes — no agent restart required.

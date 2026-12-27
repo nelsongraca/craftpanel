@@ -31,6 +31,8 @@ data class ServerView(
     val customServerJar: String? = null,
     val containerListenPort: Int? = null,
     val containerProtocol: String = "TCP",
+    val bedrockEnabled: Boolean = false,
+    val bedrockSignallingPort: Int? = null,
     val disableHealthcheck: Boolean = false,
     val forceRedownload: Boolean = false,
     // Whether the agent collects JVM heap/non-heap metrics for this server. Default enabled.

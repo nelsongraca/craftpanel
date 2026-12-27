@@ -36,6 +36,8 @@ class ContainerOperator(
      * starts and tests never touch the router.
      */
     private val ensureRouterRunning: suspend () -> Unit = {},
+    /** Ensures the node's managed Traefik is ready before starting a server with a Bedrock route. */
+    private val ensureTraefikRunning: suspend () -> Unit = {},
     /** Bounded retry budget for a transient host-port conflict at start (see [startWithPortConflictRetry]). */
     private val startConflictMaxAttempts: Int = 12,
     private val startConflictRetryDelayMs: Long = 5_000L
@@ -72,6 +74,9 @@ class ContainerOperator(
         if (spec.publicHostname.isNotEmpty()) {
             withContext(Dispatchers.IO) { ensureRouterRunning() }
         }
+        if (spec.publicHostname.isNotEmpty() && spec.bedrockSignallingPort > 0) {
+            withContext(Dispatchers.IO) { ensureTraefikRunning() }
+        }
         if (exists) {
             withContext(Dispatchers.IO) { containerManager.removeContainer(containerName, force = true) }
         }
@@ -89,9 +94,10 @@ class ContainerOperator(
         if (dockerNetwork.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 networkManager.ensureNetwork(dockerNetwork)
-                // Attach mc-router to the network before the container exists, so the routing
-                // label is reachable the moment the container is up.
+                // Attach mc-router and traefik to the network before the container exists, so the
+                // routing labels are reachable the moment the container is up.
                 networkManager.attachToNetwork(dockerNetwork)
+                networkManager.attachTraefikToNetwork(dockerNetwork)
             }
         }
         withContext(Dispatchers.IO) { containerManager.createContainer(specWithMount) }

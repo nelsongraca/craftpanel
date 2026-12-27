@@ -8,6 +8,8 @@ import io.craftpanel.master.service.NodeService
 import io.craftpanel.master.service.PatchNodeRequest
 import io.craftpanel.master.service.RouterStatus
 import io.craftpanel.master.service.RouterStatusStore
+import io.craftpanel.master.service.TraefikStatus
+import io.craftpanel.master.service.TraefikStatusStore
 import io.craftpanel.master.service.repo.impl.NodeRepositoryImpl
 import io.craftpanel.proto.MasterMessage
 import io.kotest.core.spec.style.FunSpec
@@ -48,8 +50,8 @@ class NodesRoutesTest :
 
         val repos = TestRepositories()
 
-        fun Route.configureNodesTest(gateway: TestAgentGateway = TestAgentGateway(), store: RouterStatusStore = RouterStatusStore()) {
-            nodesRoutes(NodeService(gateway, NodeRepositoryImpl(), repos.serverRepository, createTestNodeRegistrationService(), store))
+        fun Route.configureNodesTest(gateway: TestAgentGateway = TestAgentGateway(), store: RouterStatusStore = RouterStatusStore(), traefikStore: TraefikStatusStore = TraefikStatusStore()) {
+            nodesRoutes(NodeService(gateway, NodeRepositoryImpl(), repos.serverRepository, createTestNodeRegistrationService(), store, traefikStore))
         }
 
         fun createUser(username: String = "admin", email: String = "admin@example.com", password: String = "hunter2"): Uuid = transaction {
@@ -284,6 +286,64 @@ class NodesRoutesTest :
                     .body<JsonObject>()
 
                 body["router_update_available"]!!.jsonPrimitive.boolean shouldBe true
+            }
+        }
+
+        test("GET node exposes Traefik running, update and port state") {
+            testApplication {
+                val traefikStore = TraefikStatusStore()
+                testApp { _ -> configureNodesTest(traefikStore = traefikStore) }
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+                traefikStore.update(nodeId.toString(), TraefikStatus(running = true, updateAvailable = true, httpPort = 19443))
+                val client = jsonClient()
+
+                val body = client.get("/api/nodes/$nodeId") { bearerAuth(tokenFor(userId)) }
+                    .body<JsonObject>()
+
+                body["traefik_running"]!!.jsonPrimitive.boolean shouldBe true
+                body["traefik_update_available"]!!.jsonPrimitive.boolean shouldBe true
+                body["traefik_http_port"]!!.jsonPrimitive.int shouldBe 19443
+            }
+        }
+
+        test("traefik recreate returns 202 and sends the command to the node") {
+            testApplication {
+                val gateway = TestAgentGateway()
+                testApp { _ -> configureNodesTest(gateway = gateway) }
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+
+                client.post("/api/nodes/$nodeId/traefik/recreate") { bearerAuth(tokenFor(userId)) }
+                    .status shouldBe HttpStatusCode.Accepted
+
+                val sent = gateway.sent.single().second
+                sent.hasRecreateTraefik() shouldBe true
+            }
+        }
+
+        test("traefik recreate returns 502 when agent is not connected") {
+            testApplication {
+                testApp { _ -> configureNodesTest(TestAgentGateway(sendResult = false)) }
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+                val nodeId = createNode()
+
+                client.post("/api/nodes/$nodeId/traefik/recreate") { bearerAuth(tokenFor(userId)) }
+                    .status shouldBe HttpStatusCode.BadGateway
+            }
+        }
+
+        test("traefik recreate returns 404 for unknown node") {
+            testApplication {
+                testApp { _ -> configureNodesTest() }
+                val userId = createUser()
+                assignGlobalGroup(userId, "Super Admin")
+
+                client.post("/api/nodes/${Uuid.random()}/traefik/recreate") { bearerAuth(tokenFor(userId)) }
+                    .status shouldBe HttpStatusCode.NotFound
             }
         }
 

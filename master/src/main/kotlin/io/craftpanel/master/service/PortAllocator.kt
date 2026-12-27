@@ -9,7 +9,12 @@ import kotlin.uuid.Uuid
  * honours a preferred port when it is free, and otherwise picks the first free port. The node's
  * range is an implementation detail — callers ask only for a port on a node.
  */
-class PortAllocator(private val nodeRepository: NodeRepository, private val portRepository: PortRepository) {
+class PortAllocator(
+    private val nodeRepository: NodeRepository,
+    private val portRepository: PortRepository,
+    /** Node ports owned outside the server port registry (e.g. managed Traefik ingress). */
+    private val reservedPorts: (Uuid) -> Set<Int> = { emptySet() }
+) {
 
     /**
      * Returns [preferred] when it is free, else the first free port in the node's range, else throws
@@ -21,7 +26,7 @@ class PortAllocator(private val nodeRepository: NodeRepository, private val port
      */
     fun allocate(nodeId: Uuid, preferred: Int? = null, reserved: Set<Int> = emptySet()): Int {
         val node = nodeRepository.findById(nodeId) ?: throw NotFoundException("Node not found")
-        val usedPorts = portRepository.findUsedPortsOnNode(nodeId).toSet() + reserved
+        val usedPorts = portRepository.findUsedPortsOnNode(nodeId).toSet() + reserved + reservedPorts(nodeId)
         if (preferred != null && preferred !in usedPorts) return preferred
         return pickFreePort(node.portRangeStart, node.portRangeEnd, usedPorts)
             ?: throw PortExhaustedException(

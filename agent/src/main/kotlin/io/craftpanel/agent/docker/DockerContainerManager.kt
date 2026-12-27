@@ -147,6 +147,16 @@ class DockerContainerManager(
                             put("mc-router.network", cmd.dockerNetwork)
                         }
                     }
+                    if (cmd.bedrockSignallingPort > 0) {
+                        putAll(
+                            traefikLabels(
+                                serverId = cmd.serverId,
+                                publicHostname = cmd.publicHostname,
+                                signallingPort = cmd.bedrockSignallingPort,
+                                dockerNetwork = cmd.dockerNetwork
+                            )
+                        )
+                    }
                     if (cmd.stopCommand.isNotEmpty()) {
                         put("craftpanel.stop.command", cmd.stopCommand)
                     }

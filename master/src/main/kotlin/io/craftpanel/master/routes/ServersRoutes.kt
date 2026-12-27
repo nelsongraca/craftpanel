@@ -85,6 +85,8 @@ fun Route.serversRoutes(
                         customServerJar = req.customServerJar,
                         containerListenPort = req.containerListenPort,
                         containerProtocol = req.containerProtocol,
+                        bedrockEnabled = req.bedrockEnabled,
+                        bedrockSignallingPort = req.bedrockSignallingPort,
                         disableHealthcheck = req.disableHealthcheck,
                         forceRedownload = req.forceRedownload,
                         jvmMetricsEnabled = req.jvmMetricsEnabled
@@ -234,7 +236,9 @@ fun Route.serversRoutes(
                     disableHealthcheck = body.disableHealthcheck,
                     forceRedownload = body.forceRedownload,
                     jvmMetricsEnabled = body.jvmMetricsEnabled,
-                    serverType = body.serverType
+                    serverType = body.serverType,
+                    bedrockEnabled = body.bedrockEnabled,
+                    bedrockSignallingPort = body.bedrockSignallingPort
                 )
                 call.respond(HttpStatusCode.NoContent)
             }

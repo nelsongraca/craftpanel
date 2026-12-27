@@ -77,6 +77,12 @@ the table below mirrors it with extra protocol context.
 | `MCROUTER_CONTAINER_NAME`       | `craftpanel-mc-router`        | Overrides the mc-router container name.                                                                                                                                                                                                   |
 | `MCROUTER_ENABLED`              | `true`                        | When `false`, the agent never provisions, attaches, detaches, or metrics-queries mc-router.                                                                                                                                               |
 | `MCROUTER_LOG_LEVEL`            | `warn`                        | mc-router's `LOG_LEVEL` (`debug`, `info`, `warn`, `error`). Defaults to `warn` to suppress the router's per-connection info chatter; set to `info` or `debug` to troubleshoot routing.                                                    |
+| `TRAEFIK_IMAGE`                 | `traefik:v3`                  | Fallback managed Traefik image. Master's `image_traefik` setting is authoritative.                                                                                                                                                         |
+| `TRAEFIK_UPDATE_ON_START`       | `true`                        | Pull the Traefik image on every agent startup. Set `false` to use the locally cached image.                                                                                                                                                 |
+| `TRAEFIK_CONTAINER_NAME`        | `craftpanel-traefik`          | Overrides the managed Traefik container name.                                                                                                                                                                                               |
+| `TRAEFIK_ENABLED`               | `true`                        | When `false`, the agent never provisions, attaches, detaches, or reports Traefik.                                                                                                                                                           |
+| `TRAEFIK_LOG_LEVEL`             | `warn`                        | Traefik log level (`debug`, `info`, `warn`, `error`).                                                                                                                                                                                      |
+| `TRAEFIK_HTTP_PORT`             | `19132`                       | Host TCP port for plain-HTTP NetherNet signalling. Reserved from the extra-port allocator and drift-detected.                                                                                                                             |
 | `SYSTEM_RESERVED_RAM_MB`        | `0`                           | Megabytes of RAM the agent will not offer to servers. Reported to master alongside the node's physical total and withheld from allocatable capacity (`total − reserved`). On a co-located node running master + PostgreSQL, `1024`–`2048` is typical. |
 | `SYSTEM_RESERVED_CPU_MILLICORES` | `0`                          | CPU millicores the agent will not offer to servers (1000 millicores per core). Reported to master alongside the node's total and withheld from allocatable capacity (`total − reserved`).                                                     |
 
@@ -189,6 +195,12 @@ mc-router provisioning runs in a background supervisor loop — agent startup is
 When mc-router recovers the agent reports `router_running = true` on the next metrics poll and master updates `health` to `HEALTHY`.
 
 Starting an **exposed** server (one with a public subdomain or custom hostname) additionally blocks on this reconciliation first, so its `mc-router.host` label routes the moment the container is up rather than waiting for the next supervisor tick. Unexposed servers never touch mc-router.
+
+### Traefik provisioning (Bedrock/NetherNet signalling)
+
+Alongside mc-router the agent manages a single per-host `craftpanel-traefik` container on plain HTTP `TRAEFIK_HTTP_PORT` (default `19132`). It discovers server routes through Docker labels
+(`traefik.enable=true` plus router/service labels) generated for any server with **Enable Bedrock** and a signalling port. It mounts `/var/run/docker.sock` read-only, joins the infra network and
+every server network, and follows the same update/drift/recreate rules as mc-router (`image_traefik`, same-tag pre-pull, **Recreate Traefik** on the node page).
 
 ## Colocation with Master
 

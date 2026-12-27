@@ -73,6 +73,8 @@ export default function NewServerPage() {
     const [customServerJar, setCustomServerJar] = useState("");
     const [containerListenPort, setContainerListenPort] = useState("");
     const [containerProtocol, setContainerProtocol] = useState("TCP");
+    const [bedrockEnabled, setBedrockEnabled] = useState(false);
+    const [bedrockSignallingPort, setBedrockSignallingPort] = useState("");
     const [disableHealthcheck, setDisableHealthcheck] = useState(false);
     const [forceRedownload, setForceRedownload] = useState(false);
     const [nodeId, setNodeId] = useState("");
@@ -134,6 +136,10 @@ export default function NewServerPage() {
                       setCustomServerJar(data.custom_server_jar ?? "");
                       setContainerListenPort(data.container_listen_port ? String(data.container_listen_port) : "");
                       setContainerProtocol(data.container_protocol ?? "TCP");
+                      setBedrockEnabled(data.bedrock_enabled ?? false);
+                      setBedrockSignallingPort(
+                          data.bedrock_signalling_port != null ? String(data.bedrock_signalling_port) : "",
+                      );
                       setDisableHealthcheck(data.disable_healthcheck ?? false);
                       setForceRedownload(data.force_redownload ?? false);
                       setNodeId(data.node_id);
@@ -165,6 +171,13 @@ export default function NewServerPage() {
             setError("Please select a node.");
             return;
         }
+        if (!cloneId && bedrockEnabled) {
+            const port = Number(bedrockSignallingPort);
+            if (!Number.isInteger(port) || port < 1 || port > 65535) {
+                setError("NetherNet signalling port must be between 1 and 65535");
+                return;
+            }
+        }
         setSubmitting(true);
         setError(null);
         try {
@@ -178,6 +191,8 @@ export default function NewServerPage() {
                 custom_server_jar: isCustom ? customServerJar || undefined : undefined,
                 container_listen_port: isCustom && containerListenPort ? Number(containerListenPort) : undefined,
                 container_protocol: isCustom ? containerProtocol : undefined,
+                bedrock_enabled: bedrockEnabled,
+                bedrock_signalling_port: bedrockEnabled ? Number(bedrockSignallingPort) : undefined,
                 disable_healthcheck: isCustom ? disableHealthcheck : undefined,
                 force_redownload: isCustom ? forceRedownload : undefined,
                 node_id: nodeId,
@@ -447,6 +462,43 @@ export default function NewServerPage() {
                     </>
                 )}
 
+                {/* Bedrock / NetherNet signalling (clones inherit the source configuration). */}
+                {!cloneId && (
+                    <>
+                        <SectionHeading>Bedrock (NetherNet)</SectionHeading>
+                        <div className="space-y-4 rounded border border-border bg-surface p-4">
+                            <label className="flex items-center gap-2 text-xs text-text-primary">
+                                <input
+                                    type="checkbox"
+                                    className="h-4 w-4"
+                                    checked={bedrockEnabled}
+                                    onChange={(e) => setBedrockEnabled(e.target.checked)}
+                                />
+                                Enable Bedrock
+                            </label>
+                            {bedrockEnabled && (
+                                <div>
+                                    <Label htmlFor="bedrock-signalling-port">NetherNet Signalling Port</Label>
+                                    <FieldInput
+                                        id="bedrock-signalling-port"
+                                        type="number"
+                                        min={1}
+                                        max={65535}
+                                        value={bedrockSignallingPort}
+                                        onChange={(e) => setBedrockSignallingPort(e.target.value)}
+                                        placeholder="19132"
+                                    />
+                                    <p className="mt-1 text-xs text-text-muted">
+                                        Container-internal TCP port where Geyser serves NetherNet HTTP signalling.
+                                        Traefik routes the server&apos;s existing public hostnames to it. Expose only
+                                        Geyser&apos;s gameplay UDP port as an extra port.
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+                    </>
+                )}
+
                 {/* Infrastructure */}
                 <SectionHeading>Infrastructure</SectionHeading>
 
@@ -548,9 +600,9 @@ export default function NewServerPage() {
                             )}
 
                             <div className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-                                The copy runs in the background and the new server cannot start until it finishes. Copying
-                                from a running source may yield an inconsistent world — stop the source first for a
-                                guaranteed-consistent copy.
+                                The copy runs in the background and the new server cannot start until it finishes.
+                                Copying from a running source may yield an inconsistent world — stop the source first
+                                for a guaranteed-consistent copy.
                             </div>
                         </div>
                     </>

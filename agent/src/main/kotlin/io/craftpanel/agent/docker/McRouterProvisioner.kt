@@ -298,7 +298,7 @@ internal fun routerImageUpdateAvailable(containerImageId: String?, expectedImage
     !containerImageId.isNullOrEmpty() && !expectedImageId.isNullOrEmpty() && containerImageId != expectedImageId
 
 /** Reads the docker.sock group id so mc-router can be granted access to the mounted socket. */
-private fun readDockerSocketGid(): String? = runCatching {
+internal fun readDockerSocketGid(): String? = runCatching {
     ProcessBuilder("stat", "-c", "%g", "/var/run/docker.sock")
         .redirectErrorStream(true)
         .start()

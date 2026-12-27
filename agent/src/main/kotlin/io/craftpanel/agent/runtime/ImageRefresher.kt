@@ -25,7 +25,8 @@ class ImageRefresher(
     private val containerManager: ContainerManager,
     private val managedImages: () -> Set<String>,
     private val routerImage: () -> String,
-    private val settingsStore: RuntimeSettingsStore
+    private val settingsStore: RuntimeSettingsStore,
+    private val traefikImage: () -> String = { "" }
 ) {
 
     private val log = LoggerFactory.getLogger(ImageRefresher::class.java)
@@ -44,7 +45,7 @@ class ImageRefresher(
     }
 
     internal suspend fun refreshAll() {
-        val images = (managedImages() + routerImage())
+        val images = (managedImages() + routerImage() + traefikImage())
             .filter { it.isNotBlank() }
             .distinct()
         if (images.isEmpty()) return

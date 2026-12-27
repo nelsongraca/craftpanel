@@ -34,6 +34,8 @@ type GeneralDraft = {
     disabled: boolean;
     jvmMetricsEnabled: boolean;
     dataDirName: string;
+    bedrockEnabled: boolean;
+    bedrockSignallingPort: string;
 };
 
 function draftFromServer(server: Server): GeneralDraft {
@@ -46,6 +48,8 @@ function draftFromServer(server: Server): GeneralDraft {
         disabled: server.disabled ?? false,
         jvmMetricsEnabled: server.jvm_metrics_enabled ?? true,
         dataDirName: server.data_dir_name ?? "",
+        bedrockEnabled: server.bedrock_enabled ?? false,
+        bedrockSignallingPort: server.bedrock_signalling_port != null ? String(server.bedrock_signalling_port) : "",
     };
 }
 
@@ -55,6 +59,7 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
     const canSetExpiry = hasPermission(permissions, "server.expires");
     const canDisable = hasPermission(permissions, "server.disable");
     const canOverrideDir = hasPermission(permissions, "server.dir_override");
+    const canConfigure = hasPermission(permissions, "server.configure");
 
     const [editing, setEditing] = useState(false);
     const [networks, setNetworks] = useState<Network[]>([]);
@@ -68,6 +73,17 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
             if (d.mcVersion !== server.mc_version) body.mc_version = d.mcVersion;
             if (d.jvmMetricsEnabled !== (server.jvm_metrics_enabled ?? true))
                 body.jvm_metrics_enabled = d.jvmMetricsEnabled;
+            const wasBedrockEnabled = server.bedrock_enabled ?? false;
+            if (d.bedrockEnabled !== wasBedrockEnabled) body.bedrock_enabled = d.bedrockEnabled;
+            if (d.bedrockEnabled) {
+                const port = Number(d.bedrockSignallingPort);
+                if (!Number.isInteger(port) || port < 1 || port > 65535) {
+                    return {error: {message: "NetherNet signalling port must be between 1 and 65535"}};
+                }
+                if (port !== server.bedrock_signalling_port) body.bedrock_signalling_port = port;
+            } else if (wasBedrockEnabled) {
+                body.bedrock_signalling_port = null;
+            }
 
             // Update general fields via PATCH /servers/{id}
             const {error: updateErr} = await updateServer({
@@ -240,6 +256,45 @@ export function EditGeneral({server, permissions, forceOpenSignal, onSaved}: Edi
                             surface="bg"
                         />
                         <p className="mt-1 text-xs text-text-muted">Requires restart to take effect.</p>
+                    </EditFieldRow>
+                )}
+                {canConfigure && !isPicolimbo && (
+                    <EditFieldRow label="Enable Bedrock">
+                        <div className="flex items-center gap-3">
+                            <Switch
+                                checked={draft.bedrockEnabled}
+                                onCheckedChange={(checked) => setDraft((p) => ({...p, bedrockEnabled: checked}))}
+                            />
+                            <span className="text-xs text-text-muted">
+                                Route NetherNet signalling through the node&apos;s managed Traefik on this server&apos;s
+                                existing public hostnames.
+                            </span>
+                        </div>
+                        {draft.bedrockEnabled && (
+                            <div className="mt-3">
+                                <label
+                                    htmlFor="bedrock-signalling-port"
+                                    className="mb-1 block font-heading text-xs tracking-wider text-text-dim uppercase"
+                                >
+                                    NetherNet Signalling Port
+                                </label>
+                                <EditInput
+                                    id="bedrock-signalling-port"
+                                    type="number"
+                                    min={1}
+                                    max={65535}
+                                    value={draft.bedrockSignallingPort}
+                                    onChange={(e) => setDraft((p) => ({...p, bedrockSignallingPort: e.target.value}))}
+                                    placeholder="19132"
+                                />
+                                <p className="mt-1 text-xs text-text-muted">
+                                    Container-internal TCP port where Geyser serves HTTP signalling. Plain HTTP routing
+                                    uses the node&apos;s managed Traefik (TCP 19132 by default) and requires the server
+                                    to be exposed with at least one hostname. Do not publish this TCP port as an extra
+                                    port; expose only Geyser&apos;s gameplay UDP port.
+                                </p>
+                            </div>
+                        )}
                     </EditFieldRow>
                 )}
                 {!isPicolimbo && (
