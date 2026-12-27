@@ -72,7 +72,12 @@ sourceSets {
 }
 
 tasks.named("compileTestKotlin") {
-    dependsOn(generateApiClient)
+    if (systemTestsRequested) {
+        dependsOn(generateApiClient)
+    } else {
+        enabled = false
+        setDependsOn(emptyList<Any>())
+    }
 }
 
 // -- Kover standalone agent + CLI (only resolved when -PwithCoverage is set) --
@@ -104,22 +109,37 @@ dependencies {
     testImplementation(libs.docker.java.core)
 }
 
+val explicitSystemTestRequest = gradle.startParameter.taskNames.any {
+    val normalized = if (it.startsWith(":")) it else ":$it"
+    normalized == ":system-tests:test"
+}
+val systemTestsRequested = project.hasProperty("systemTest") || explicitSystemTestRequest
+
 tasks.named<Test>("test") {
     useJUnitPlatform()
     maxParallelForks = 1
     systemProperty("kotest.framework.config.fqn", "craftpanel.systemtest.harness.SystemTestConfig")
 
-    val kotestTags = project.findProperty("kotestTags") as String?
-    if (kotestTags != null) {
-        systemProperty("kotest.tags", kotestTags)
-    }
-
-    if (!project.hasProperty("skipDockerBuild")) {
+    if (!systemTestsRequested) {
+        // Running `./gradlew test` selects every task named `test`, including this one. Keep the
+        // normal unit-test command fast and side-effect-free: skip this task and detach its heavy
+        // dependencies (Docker image builds, OpenAPI client generation, test compilation). Emptying
+        // the classpath/source sets also drops Gradle's implicit `builtBy` dependency edges.
+        enabled = false
+        testClassesDirs = files()
+        classpath = files()
+        setDependsOn(emptyList<Any>())
+    } else if (!project.hasProperty("skipDockerBuild")) {
         dependsOn(
             ":master:buildxBuild",
             ":agent:buildxBuild",
             ":fake-server:dockerBuildImage"
         )
+    }
+
+    val kotestTags = project.findProperty("kotestTags") as String?
+    if (kotestTags != null) {
+        systemProperty("kotest.tags", kotestTags)
     }
 
     val withCoverage = project.hasProperty("withCoverage")

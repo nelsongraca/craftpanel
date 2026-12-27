@@ -122,7 +122,7 @@ registered via `registerAppRoutes()` in `AppRoutes.kt` — add new routes there 
 
 ```bash
 ./gradlew test                                         # runs :master:test + :agent:test + :frontend:testFrontend (registered task, not built-in)
-./gradlew test -PsystemTest                            # also includes :system-tests:test (requires Docker daemon)
+./gradlew test -PsystemTest                            # runs only :system-tests:test (requires Docker daemon)
 ./gradlew koverFullReport -PwithCoverage               # unit + frontend tests, per-module Kover HTML/XML reports
 ./gradlew koverFullReport -PwithCoverage -PsystemTest  # also runs system-tests + merged coverage report
 ./gradlew dockerBuildAll                               # builds all three images, loads into local daemon
@@ -130,7 +130,7 @@ registered via `registerAppRoutes()` in `AppRoutes.kt` — add new routes there 
 ```
 
 - Root project has no built-in `test` task — `tasks.named("test")` fails; a registered aggregate task exists instead
-- System-tests are excluded from root `test` and `koverFullReport` by default (slower, needs Docker) — include them with `-PsystemTest`, or invoke `:system-tests:test` directly
+- System-tests are excluded from root `test` and `koverFullReport` by default (slower, needs Docker) — invoke `:system-tests:test` directly, or use `-PsystemTest` for a system-test-only `test` run
 
 ### Image naming
 
