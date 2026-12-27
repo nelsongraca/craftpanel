@@ -1,3 +1,43 @@
+## [1.7.0] - 2026-12-27
+
+### Features
+
+- allow editing alert thresholds (d98a285cbb0113b)
+- manage global notification channels with direct threshold links (219543205162f74)
+- split alert permissions into scoped server and node grants (9a20e8234f4adcc)
+- deliver alerts via web push and network channels (fe75133a42ebc87)
+- crash-loop alert through server_health state thresholds (7c3b925ac11f2ed)
+
+### Bug Fixes
+
+- include resolved client IP in request and error logs (c83daa3a97afe67)
+- keep current session on logout-all without a cookie (548f3b77e967a6d)
+- harden recovery codes, MFA re-auth and proxy trust (b9ae4557aeb3dda)
+- enforce password-change gate, session revocation and per-client rate limits (9417d708c6edc18)
+- require job action permission on scheduled-job updates (1a52ca9aefb1250)
+- authenticate control streams with the node key (7f19b452c9f4f98)
+- require server permissions for import and export (c4b1931f5fcacd7)
+- enforce TOTP token type and harden refresh rotation (584d4a8c8b08bfb)
+- pin standalone root for container entrypoint (bd1a86e8780629d)
+- serialize server removal with desired-state convergence (4f64cb9ee789c26)
+- make notification channel migration idempotent on upgrade (d64fec066b61668)
+- accept explicit null channel_ids from generated clients (e190f9d308a62c2)
+- clear alert-notification transitive vulnerabilities (5543edd1d53cb2e)
+- detect crash loops with a stability-anchored restart budget (f6ff2c41f83a7ff)
+
+### Performance
+
+- derive alert and channel access from shared visible targets (6e809712bcaf55b)
+
+### Refactoring
+
+- inject an AccessResolver over cached GrantIndex (ca478ac92776362)
+- distinguish unavailable docker observations from absent containers (00fb49e729da558)
+- route edit sections through useConfigSection (129a487e74aa48f)
+- deepen metrics tab and notification seams (7dbe316e391bd9a)
+- make desired-state delivery acknowledgement atomic (b5e492dcc54579c)
+- share RsyncTransferSession between migration and clone (53508f25dc30477)
+
 ## [1.6.1] - 2026-12-01
 
 ### Bug Fixes
