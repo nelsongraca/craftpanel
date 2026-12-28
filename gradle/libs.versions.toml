@@ -11,7 +11,7 @@ hikari = "7.1.0"
 postgresql = "42.7.15"
 logback = "1.6.8"
 kotlinx-serialization = "1.13.0"
-kotlinx-datetime = "0.8.0"
+kotlinx-datetime = "0.9.1"
 docker-java = "3.7.1"
 bouncycastle = "1.87"
 # Security pins for transitive dependencies — see the constraints block in the root
